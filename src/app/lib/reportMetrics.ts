@@ -1,7 +1,7 @@
 import { addDays, daysBetween, localDate, parseLocalDate } from "./dates";
 import { computeMonthlyStatus, isMonthlyBookable } from "./cardStatus";
 import type { ClassSession, ClassTemplate, Member, PackageProduct } from "../components/data";
-import type { DemoReconRecord } from "./demoCommerce";
+import type { DemoOrder, DemoReconRecord } from "./demoCommerce";
 
 /* ─── Report periods ─────────────────────────────── */
 
@@ -170,37 +170,70 @@ export type PrepaidBalance = {
   passValue: number;
 };
 
+export type PrepaidMember = {
+  id: string;
+  name: string;
+  privateSessions: number;
+  /** Unrounded, so the per-member values add up exactly to the balance. */
+  privateValue: number;
+  passName?: string;
+  /** Days left on an active pass; undefined for a pass waiting to be activated. */
+  passDaysLeft?: number;
+  passPending: boolean;
+  passValue: number;
+  total: number;
+};
+
+/** Each member's share of the prepaid balance, largest first; members who are owed nothing are left out. */
+export function prepaidByMember(members: Member[], packages: PackageProduct[], today: string = localDate()): PrepaidMember[] {
+  const product = (id?: string) => packages.find((item) => item.id === id);
+  return members
+    .flatMap((member): PrepaidMember[] => {
+      let privateSessions = 0;
+      let privateValue = 0;
+      const privatePack = product(member.privatePackageId);
+      if (member.privateRemaining > 0 && !member.privateRefunded) {
+        privateSessions = member.privateRemaining;
+        if (privatePack?.sessions) privateValue = (privatePack.price / privatePack.sessions) * member.privateRemaining;
+      }
+      let passValue = 0;
+      let passDaysLeft: number | undefined;
+      let passPending = false;
+      let passName: string | undefined;
+      const pass = product(member.monthlyPackageId);
+      if (pass?.validDays && !member.monthlyRefunded) {
+        const status = computeMonthlyStatus(member, today);
+        if (status === "待激活") {
+          passPending = true;
+          passName = pass.name;
+          passValue = pass.price;
+        } else if (isMonthlyBookable(member, today) && member.expiry) {
+          passDaysLeft = Math.min(pass.validDays, daysBetween(today, member.expiry) + 1);
+          passName = pass.name;
+          passValue = (pass.price * passDaysLeft) / pass.validDays;
+        }
+      }
+      if (!privateSessions && !passName) return [];
+      return [{ id: member.id, name: member.name, privateSessions, privateValue, passName, passDaysLeft, passPending, passValue, total: privateValue + passValue }];
+    })
+    .sort((a, b) => b.total - a.total);
+}
+
 /**
  * Unearned balance still owed to members: remaining private sessions at the pack's unit price,
  * plus the unused share of active passes (pending-activation passes count in full).
  */
 export function prepaidBalance(members: Member[], packages: PackageProduct[], today: string = localDate()): PrepaidBalance {
-  const product = (id?: string) => packages.find((item) => item.id === id);
-  let privateSessions = 0;
-  let privateValue = 0;
-  let activePasses = 0;
-  let passValue = 0;
-  for (const member of members) {
-    const privatePack = product(member.privatePackageId);
-    if (member.privateRemaining > 0 && !member.privateRefunded) {
-      privateSessions += member.privateRemaining;
-      if (privatePack?.sessions) privateValue += (privatePack.price / privatePack.sessions) * member.privateRemaining;
-    }
-    const pass = product(member.monthlyPackageId);
-    if (!pass?.validDays || member.monthlyRefunded) continue;
-    const status = computeMonthlyStatus(member, today);
-    if (status === "待激活") {
-      activePasses += 1;
-      passValue += pass.price;
-    } else if (isMonthlyBookable(member, today) && member.expiry) {
-      const daysLeft = Math.min(pass.validDays, daysBetween(today, member.expiry) + 1);
-      activePasses += 1;
-      passValue += (pass.price * daysLeft) / pass.validDays;
-    }
-  }
-  privateValue = Math.round(privateValue);
-  passValue = Math.round(passValue);
-  return { total: privateValue + passValue, privateSessions, privateValue, activePasses, passValue };
+  const rows = prepaidByMember(members, packages, today);
+  const privateValue = Math.round(rows.reduce((sum, row) => sum + row.privateValue, 0));
+  const passValue = Math.round(rows.reduce((sum, row) => sum + row.passValue, 0));
+  return {
+    total: privateValue + passValue,
+    privateSessions: rows.reduce((sum, row) => sum + row.privateSessions, 0),
+    privateValue,
+    activePasses: rows.filter((row) => row.passName).length,
+    passValue,
+  };
 }
 
 /* ─── Schedule / reconciliation alerts ───────────── */
@@ -237,6 +270,77 @@ export function lowestUpcomingFill(
     }];
   });
   return rows.sort((a, b) => a.rate - b.rate || a.date.localeCompare(b.date))[0];
+}
+
+export type UpcomingSession = {
+  id: string;
+  date: string;
+  start: string;
+  end: string;
+  className: string;
+  format: ClassTemplate["format"];
+  instructor: string;
+  room: string;
+  booked: number;
+  capacity: number;
+  /** Booked ÷ capacity in %; null for private classes. */
+  rate: number | null;
+  full: boolean;
+  isVisible: boolean;
+};
+
+/** Every class on the schedule from today through the next `days - 1` days, in time order. */
+export function upcomingSessions(
+  sessions: ClassSession[],
+  templates: ClassTemplate[],
+  today: string = localDate(),
+  days = 7,
+): UpcomingSession[] {
+  const lastDay = addDays(today, days - 1);
+  return sessions
+    .flatMap((session): UpcomingSession[] => {
+      if (session.date < today || session.date > lastDay) return [];
+      const template = templates.find((item) => item.id === session.classId);
+      if (!template) return [];
+      const group = template.format === "团课" && template.capacity > 0;
+      return [{
+        id: session.id,
+        date: session.date,
+        start: session.start,
+        end: session.end,
+        className: template.name,
+        format: template.format,
+        instructor: session.instructor,
+        room: session.room,
+        booked: session.booked,
+        capacity: template.capacity,
+        rate: group ? Math.round((session.booked / template.capacity) * 100) : null,
+        full: session.booked >= template.capacity,
+        isVisible: session.isVisible,
+      }];
+    })
+    .sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+}
+
+/** Booked seats and capacity across visible group classes. */
+export function upcomingGroupLoad(rows: UpcomingSession[]) {
+  const group = rows.filter((row) => row.format === "团课" && row.isVisible);
+  const booked = group.reduce((sum, row) => sum + row.booked, 0);
+  const capacity = group.reduce((sum, row) => sum + row.capacity, 0);
+  return { classes: group.length, booked, capacity, rate: capacity ? Math.round((booked / capacity) * 100) : 0 };
+}
+
+/** Orders that still need someone to act on them. */
+export function orderTodos(orders: DemoOrder[]) {
+  const pick = (status: DemoOrder["status"]) => orders.filter((order) => order.status === status);
+  const pending = pick("待支付");
+  const refunding = pick("退款中");
+  const failed = pick("支付失败");
+  return {
+    pending: { count: pending.length, amount: pending.reduce((sum, order) => sum + order.actualAmount, 0) },
+    refunding: { count: refunding.length, amount: refunding.reduce((sum, order) => sum + (order.refundAmount ?? order.actualAmount), 0) },
+    failed: { count: failed.length, amount: failed.reduce((sum, order) => sum + order.actualAmount, 0) },
+  };
 }
 
 export function pendingRecon(records: DemoReconRecord[]) {
