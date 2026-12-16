@@ -1,38 +1,59 @@
-import { avg, filled, type CourseRow, type SlotRow } from "../../lib/reportSamples";
+import type { CourseRow, SlotRow } from "../../lib/reportSamples";
 import { Card, CardHeader, Insight, Meter, TypeTag, cardClass, heatClass, tableHeadClass } from "./ReportUi";
 
 /* Course views shared by 经营总览 (summary) and 课程与排课 (detailed). */
 
 const DAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+const PENDING = "border border-stone-200 bg-stone-50 text-stone-400";
 
-export function Heatmap({ slots }: { slots: SlotRow[] }) {
-  const evening = filled(slots.filter((slot) => slot.time >= "18:00" && slot.time <= "18:30").flatMap((slot) => slot.values));
-  const lowest = [...slots].sort((a, b) => a.fill - b.fill)[0];
+function heatInsight(slots: SlotRow[]): string | null {
+  const held = slots.filter((slot): slot is SlotRow & { fill: number } => slot.fill != null).sort((a, b) => b.fill - a.fill);
+  if (!held.length) return null;
+  const top = held[0];
+  const low = held[held.length - 1];
+  const first = `${top.time}「${top.className}」平均满班 ${top.fill}%，最受欢迎`;
+  return held.length > 1 ? `${first}；${low.time}「${low.className}」平均仅 ${low.fill}%。` : `${first}。`;
+}
+
+export function Heatmap({ slots, emptyText = "当前筛选下没有小班课时段" }: { slots: SlotRow[]; emptyText?: string }) {
+  const pending = slots.some((slot) => slot.days.some((runs, index) => runs && slot.cells[index] == null));
+  const insight = heatInsight(slots);
   return (
-    <Card title="小班课时段热力图" subtitle="平均满班率 · 按上课时段（示例）">
-      <div className="relative overflow-x-auto">
-        <div className="min-w-[480px]">
-          <div className="grid grid-cols-[64px_repeat(7,minmax(0,1fr))] gap-1.5 text-center text-[11px] text-stone-500">
-            <span />
-            {DAYS.map((day) => <span key={day}>{day}</span>)}
-            {slots.flatMap((row) => [
-              <span key={`${row.time}-${row.classId}-label`} className="flex flex-col justify-center text-left leading-tight"><span className="tabular-nums text-stone-700">{row.time}</span><span className="truncate text-[10px]">{row.className}</span></span>,
-              ...row.values.map((value, index) => <div key={`${row.time}-${row.classId}-${index}`} className={`flex h-10 items-center justify-center rounded-md text-xs font-medium ${heatClass(value)}`}>{value == null ? "—" : `${value}%`}</div>),
-            ])}
+    <Card title="小班课时段热力图" subtitle="本期平均满班率 · 按上课时段（示例）">
+      {slots.length === 0 ? <div className="py-10 text-center text-sm text-stone-500">{emptyText}</div> : (
+        <div className="relative overflow-x-auto">
+          <div className="min-w-[480px]">
+            <div className="grid grid-cols-[64px_repeat(7,minmax(0,1fr))] gap-1.5 text-center text-[11px] text-stone-500">
+              <span />
+              {DAYS.map((day) => <span key={day}>{day}</span>)}
+              {slots.flatMap((row) => [
+                <span key={`${row.time}-${row.classId}-label`} className="flex flex-col justify-center text-left leading-tight"><span className="tabular-nums text-stone-700">{row.time}</span><span className="truncate text-[10px]">{row.className}</span></span>,
+                ...row.cells.map((value, index) => {
+                  const waiting = row.days[index] && value == null;
+                  return (
+                    <div key={`${row.time}-${row.classId}-${index}`} title={waiting ? "本期尚未开课" : undefined} className={`flex h-10 items-center justify-center rounded-md text-xs font-medium ${waiting ? PENDING : heatClass(value)}`}>
+                      {waiting ? "未开" : value == null ? "—" : `${value}%`}
+                    </div>
+                  );
+                }),
+              ])}
+            </div>
           </div>
         </div>
-      </div>
-      <div className="mt-4 flex flex-wrap items-center gap-3 text-[11px] text-stone-500">
+      )}
+      {slots.length > 0 && <div className="mt-4 flex flex-wrap items-center gap-3 text-[11px] text-stone-500">
         {["<40", "40–60", "60–75", "75–90", "≥90%"].map((label, index) => <span key={label} className="flex items-center gap-1"><i className="size-3 rounded-sm" style={{ background: ["#ECFDF5", "#A7F3D0", "#6EE7B7", "#047857", "#064E3B"][index] }} />{label}</span>)}
         <span className="flex items-center gap-1"><i className="size-3 rounded-sm border border-dashed border-stone-300" />未排课</span>
-      </div>
-      {lowest && <Insight>晚间 18:00–18:30 档平均满班 {Math.round(avg(evening))}%，可考虑加开；{lowest.time}「{lowest.className}」平均仅 {lowest.fill}%。</Insight>}
+        {pending && <span className="flex items-center gap-1"><i className="size-3 rounded-sm border border-stone-200 bg-stone-50" />本期尚未开课</span>}
+      </div>}
+      {insight && <Insight>{insight}</Insight>}
     </Card>
   );
 }
 
 /** Per-course figures for the period. `detailed` adds attendances and a totals row. */
 export function CourseTable({ rows, onAll, detailed = false }: { rows: CourseRow[]; onAll: () => void; detailed?: boolean }) {
+  const columns = detailed ? 6 : 5;
   const totals = rows.reduce((sum, row) => ({ sessions: sum.sessions + row.sessions, attended: sum.attended + row.attended }), { sessions: 0, attended: 0 });
   return (
     <section className={`${cardClass} overflow-hidden`}>
@@ -50,6 +71,7 @@ export function CourseTable({ rows, onAll, detailed = false }: { rows: CourseRow
             </tr>
           </thead>
           <tbody>
+            {rows.length === 0 && <tr><td colSpan={columns} className="px-5 py-10 text-center text-sm text-stone-500">本期当前筛选下暂无上课记录</td></tr>}
             {rows.map((course) => (
               <tr key={course.id} className="border-t border-stone-100">
                 <td className="px-5 py-3"><div className="font-medium text-stone-900">{course.name}</div><div className="mt-0.5 text-xs text-stone-500">{course.meta}</div></td>
@@ -61,7 +83,7 @@ export function CourseTable({ rows, onAll, detailed = false }: { rows: CourseRow
                     ? <span className="text-xs text-stone-500">1 对 1，不计满班率</span>
                     : <div className="flex items-center gap-2"><Meter value={course.fill} tone={course.low ? "rose" : "emerald"} /><span className="w-9 tabular-nums text-stone-700">{course.fill}%</span>{course.low && <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] text-rose-700">偏低</span>}</div>}
                 </td>
-                <td className="px-5 text-right tabular-nums">{course.attendance}%</td>
+                <td className="px-5 text-right tabular-nums">{course.attendance == null ? "—" : `${course.attendance.toFixed(1)}%`}</td>
               </tr>
             ))}
           </tbody>

@@ -1,17 +1,13 @@
 import { ChevronRight } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import type { ClassSession, ClassTemplate, Instructor } from "../data";
+import type { ClassSession, Instructor } from "../data";
 import { addDays } from "../../lib/dates";
 import { coachMetrics, coachTeamTotals } from "../../lib/coachMetrics";
-import { upcomingGroupLoad, upcomingSessions, type UpcomingSession } from "../../lib/reportMetrics";
-import {
-  COLD_SLOT_FILL, SAMPLE_ATTENDANCE_MONTHS, SAMPLE_ATTENDANCE_PREVIOUS, SAMPLE_FILL_MONTHS, SAMPLE_FILL_PREVIOUS,
-  SAMPLE_PRIVATE_MONTHS, SAMPLE_PRIVATE_PREVIOUS, SAMPLE_PRIVATE_SESSIONS, SAMPLE_SESSIONS_MONTHS, SAMPLE_SESSIONS_PREVIOUS,
-  coachRows, groupFill, periodAttended, periodSessions, type CoachRow, type SlotRow,
-} from "../../lib/reportSamples";
+import { upcomingGroupLoad, type UpcomingSession } from "../../lib/reportMetrics";
+import { ALL_COACHES, COLD_SLOT_FILL, coachRows, type CoachRow, type ReportFilter } from "../../lib/reportSamples";
 import {
   AMBER, CardHeader, EMERALD, GRID, Insight, KpiGrid, LiveBadge, Meter, MetricDefinitions,
-  axisTick, cardClass, legendProps, pctChange, ptChange, shortDayLabel, tableHeadClass, tooltipProps, type Kpi,
+  axisTick, cardClass, legendProps, seriesKpi, shortDayLabel, tableHeadClass, tooltipProps, type Kpi, type PeriodSeries,
 } from "./ReportUi";
 
 export type CoachLive = { weekClasses: number; upcoming: UpcomingSession[]; booked: number; capacity: number };
@@ -21,60 +17,66 @@ export type CoachesReport = {
   kpis: Kpi[];
   rows: CoachReportRow[];
   totals: { sessions: number; attended: number };
-  /** Working coaches with no classes in the period. */
+  /** Working coaches (within the filter) with no classes in the period. */
   idle: string[];
   /** Disabled coaches with no classes in the period, left out of the table. */
   disabled: string[];
   /** Working coaches and their classes in the next 7 days (live). */
   schedule: Array<{ name: string; id: string; rows: UpcomingSession[] }>;
+  filter: ReportFilter;
   csv: Array<Array<string | number>>;
 };
 
 export function buildCoachesReport(input: {
+  series: PeriodSeries;
   instructors: Instructor[];
-  templates: ClassTemplate[];
+  /** Scheduled classes within the filter. */
   sessions: ClassSession[];
-  slots: SlotRow[];
+  /** Classes in the next 7 days, within the filter. */
+  upcoming: UpcomingSession[];
+  filter: ReportFilter;
   today: string;
 }): CoachesReport {
-  const { instructors, templates, sessions, slots, today } = input;
-  const upcoming = upcomingSessions(sessions, templates, today);
+  const { series, instructors, sessions, upcoming, filter, today } = input;
+  const picked = (name: string) => filter.coach === ALL_COACHES || filter.coach === name;
   const working = instructors.filter((item) => item.status === "启用");
+  const shown = working.filter((item) => picked(item.name));
   const liveFor = (name: string): CoachLive => {
     const own = upcoming.filter((row) => row.instructor === name);
     const load = upcomingGroupLoad(own);
     return { weekClasses: coachMetrics(name, sessions, today).weekClasses, upcoming: own, booked: load.booked, capacity: load.capacity };
   };
-  const rows = coachRows(instructors, templates, sessions).map((row) => ({ ...row, live: liveFor(row.name) }));
+  const rows = coachRows(series.now, instructors).map((row) => ({ ...row, live: liveFor(row.name) }));
   const inTable = new Set(rows.map((row) => row.name));
-  const total = periodSessions(slots);
-  const attended = periodAttended(slots);
-  const fill = groupFill(slots);
-  const team = coachTeamTotals(new Set(working.map((item) => item.name)), sessions, today);
-  const nextWeek = upcomingGroupLoad(upcoming.filter((row) => working.some((item) => item.name === row.instructor)));
+  const team = coachTeamTotals(new Set(shown.map((item) => item.name)), sessions, today);
+  const nextWeek = upcomingGroupLoad(upcoming.filter((row) => shown.some((item) => item.name === row.instructor)));
+  const single = filter.coach !== ALL_COACHES;
 
   const kpis: Kpi[] = [
-    { label: "在职教练", value: `${working.length} 位`, previous: `共 ${instructors.length} 位 · ${instructors.length - working.length} 位已停用`, live: true },
-    { label: "授课节数", value: String(total.total), previous: `上期 ${SAMPLE_SESSIONS_PREVIOUS}`, change: pctChange(total.total, SAMPLE_SESSIONS_PREVIOUS), values: [...SAMPLE_SESSIONS_MONTHS, SAMPLE_SESSIONS_PREVIOUS, total.total] },
-    { label: "出勤人次", value: attended.toLocaleString(), previous: `上期 ${SAMPLE_ATTENDANCE_PREVIOUS.toLocaleString()}`, change: pctChange(attended, SAMPLE_ATTENDANCE_PREVIOUS), values: [...SAMPLE_ATTENDANCE_MONTHS, SAMPLE_ATTENDANCE_PREVIOUS, attended] },
-    { label: "小班课满班率", value: `${fill}%`, previous: `上期 ${SAMPLE_FILL_PREVIOUS}%`, change: ptChange(fill, SAMPLE_FILL_PREVIOUS), values: [...SAMPLE_FILL_MONTHS, SAMPLE_FILL_PREVIOUS, fill] },
-    { label: "私教课时", value: `${SAMPLE_PRIVATE_SESSIONS} 节`, previous: `上期 ${SAMPLE_PRIVATE_PREVIOUS} 节`, change: pctChange(SAMPLE_PRIVATE_SESSIONS, SAMPLE_PRIVATE_PREVIOUS), values: [...SAMPLE_PRIVATE_MONTHS, SAMPLE_PRIVATE_PREVIOUS, SAMPLE_PRIVATE_SESSIONS] },
-    { label: "本周排课", value: `${team.weekClasses} 节`, previous: `未来 7 天小班已约 ${nextWeek.booked}/${nextWeek.capacity}`, live: true },
+    single
+      ? { label: "教练", value: filter.coach, previous: instructors.find((item) => item.name === filter.coach)?.specialty.join(" · ") || "—", live: true }
+      : { label: "在职教练", value: `${working.length} 位`, previous: `共 ${instructors.length} 位 · ${instructors.length - working.length} 位已停用`, live: true },
+    seriesKpi(series, "授课节数", (f) => f.sessions),
+    seriesKpi(series, "出勤人次", (f) => f.attended),
+    seriesKpi(series, "小班课满班率", (f) => f.fill, { format: (value) => `${value}%`, change: "pt", empty: filter.type === "私教" ? "私教为 1 对 1，不计满班率" : "本期没有小班课" }),
+    seriesKpi(series, "私教课时", (f) => (filter.type === "小班课" ? null : f.privateSessions), { format: (value) => `${value} 节`, empty: "当前筛选为小班课" }),
+    { label: "本周排课", value: `${team.weekClasses} 节`, previous: nextWeek.capacity ? `未来 7 天小班已约 ${nextWeek.booked}/${nextWeek.capacity}` : "未来 7 天没有小班课", live: true },
   ];
 
   const csv: Array<Array<string | number>> = [
     ["教练绩效（示例，本周与未来 7 天为实时）"],
     ["教练", "状态", "授课节数", "小班课节数", "私教节数", "出勤人次", "小班满班率", "出勤率", "本周排课", "未来 7 天课程"],
-    ...rows.map((row) => [row.name, row.status, row.sessions, row.groupSessions, row.privateSessions, row.attended, row.fill == null ? "—" : `${row.fill}%`, row.attendanceRate == null ? "—" : `${row.attendanceRate}%`, row.live.weekClasses, row.live.upcoming.length]),
+    ...rows.map((row) => [row.name, row.status, row.sessions, row.groupSessions, row.privateSessions, row.attended, row.fill == null ? "—" : `${row.fill}%`, row.attendanceRate == null ? "—" : `${row.attendanceRate.toFixed(1)}%`, row.live.weekClasses, row.live.upcoming.length]),
   ];
 
   return {
     kpis,
     rows,
     totals: { sessions: rows.reduce((sum, row) => sum + row.sessions, 0), attended: rows.reduce((sum, row) => sum + row.attended, 0) },
-    idle: working.filter((item) => !inTable.has(item.name)).map((item) => item.name),
-    disabled: instructors.filter((item) => item.status === "禁用" && !inTable.has(item.name)).map((item) => item.name),
-    schedule: working.map((item) => ({ name: item.name, id: item.id, rows: upcoming.filter((row) => row.instructor === item.name) })),
+    idle: shown.filter((item) => !inTable.has(item.name)).map((item) => item.name),
+    disabled: single ? [] : instructors.filter((item) => item.status === "禁用" && !inTable.has(item.name)).map((item) => item.name),
+    schedule: shown.map((item) => ({ name: item.name, id: item.id, rows: upcoming.filter((row) => row.instructor === item.name) })),
+    filter,
     csv,
   };
 }
@@ -105,14 +107,17 @@ export function CoachesTab({ report, today, onNavigate }: { report: CoachesRepor
 function coachInsight(report: CoachesReport): string | undefined {
   const [top] = report.rows;
   if (!top || !report.totals.attended) return undefined;
-  const parts = [`${top.name} 出勤人次最多（${top.attended.toLocaleString()}），占全部 ${Math.round((top.attended / report.totals.attended) * 100)}%`];
+  const parts = report.rows.length > 1
+    ? [`${top.name} 出勤人次最多（${top.attended.toLocaleString()}），占全部 ${Math.round((top.attended / report.totals.attended) * 100)}%`]
+    : [`${top.name} 本期授课 ${top.sessions} 节，出勤 ${top.attended.toLocaleString()} 人次`];
   // The coach whose weakest slot runs emptiest, if that slot is below the cold-slot line.
   const coldest = report.rows
-    .filter((row) => row.weakestSlot && row.weakestSlot.fill < COLD_SLOT_FILL)
+    .filter((row) => (row.weakestSlot?.fill ?? 100) < COLD_SLOT_FILL)
     .sort((a, b) => (a.weakestSlot?.fill ?? 0) - (b.weakestSlot?.fill ?? 0))[0];
   const weak = coldest?.weakestSlot;
   if (coldest && weak) {
-    parts.push(`${coldest.name} 的小班满班率 ${coldest.fill}%，主要被 ${weak.time}「${weak.className}」（${weak.fill}%）拉低`);
+    const who = report.rows.length > 1 ? `${coldest.name} 的` : "";
+    parts.push(`${who}小班满班率 ${coldest.fill}%，主要被 ${weak.time}「${weak.className}」（${weak.fill}%）拉低`);
   }
   return `${parts.join("；")}。`;
 }
@@ -120,8 +125,9 @@ function coachInsight(report: CoachesReport): string | undefined {
 function CoachTable({ report, onNavigate }: { report: CoachesReport; onNavigate: (path: string) => void }) {
   const open = (row: CoachReportRow) => { if (row.id) onNavigate(`/instructors/${row.id}`); };
   const insight = coachInsight(report);
+  const kind = report.filter.type === "全部" ? "" : report.filter.type;
   const notes = [
-    report.idle.length ? `${report.idle.join("、")} 本期无授课` : "",
+    report.idle.length ? `${report.idle.join("、")} 本期无${kind}授课` : "",
     report.disabled.length ? `已停用的 ${report.disabled.join("、")} 本期无授课，未列出` : "",
   ].filter(Boolean);
   return (
@@ -142,6 +148,7 @@ function CoachTable({ report, onNavigate }: { report: CoachesReport; onNavigate:
             </tr>
           </thead>
           <tbody>
+            {report.rows.length === 0 && <tr><td colSpan={8} className="px-5 py-10 text-center text-sm text-stone-500">本期当前筛选下暂无授课记录</td></tr>}
             {report.rows.map((row) => (
               <tr key={row.name} onClick={() => open(row)} className={`border-t border-stone-100 ${row.id ? "cursor-pointer hover:bg-stone-50" : ""}`}>
                 <td className="px-5 py-3">
@@ -159,7 +166,7 @@ function CoachTable({ report, onNavigate }: { report: CoachesReport; onNavigate:
                 <td className="px-4 text-right tabular-nums"><div className="text-stone-900">{row.sessions}</div><div className="text-xs text-stone-500">小班 {row.groupSessions} · 私教 {row.privateSessions}</div></td>
                 <td className="px-4 text-right tabular-nums text-stone-700">{row.attended.toLocaleString()}</td>
                 <td className="px-4">{row.fill == null ? <span className="text-xs text-stone-500">仅私教</span> : <div className="flex items-center gap-2"><Meter value={row.fill} tone={row.fill < COLD_SLOT_FILL ? "rose" : "emerald"} /><span className="w-9 tabular-nums text-stone-700">{row.fill}%</span></div>}</td>
-                <td className="px-4 text-right tabular-nums text-stone-700">{row.attendanceRate == null ? "—" : `${row.attendanceRate}%`}</td>
+                <td className="px-4 text-right tabular-nums text-stone-700">{row.attendanceRate == null ? "—" : `${row.attendanceRate.toFixed(1)}%`}</td>
                 <td className="px-4 text-right tabular-nums text-stone-700">{row.live.weekClasses} 节</td>
                 <td className="px-4 tabular-nums text-stone-700">{row.live.upcoming.length ? <>{row.live.upcoming.length} 节{row.live.capacity ? <span className="text-xs text-stone-500"> · 小班已约 {row.live.booked}/{row.live.capacity}</span> : null}</> : <span className="text-xs text-stone-500">暂无排课</span>}</td>
                 <td className="px-3 text-stone-400">{row.id && <ChevronRight className="size-4" aria-hidden />}</td>

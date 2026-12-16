@@ -10,7 +10,8 @@ import { cn } from "./ui/utils";
  * (such as 全部状态) is still selectable.
  *
  * `className` styles the closed control. With `placeholder`, an empty value shows the
- * placeholder in muted text instead of an option.
+ * placeholder in muted text instead of an option. `prefix` shows a label inside the control,
+ * before the value (such as 教练 in "教练 全部").
  */
 export type SelectMenuProps = {
   value?: string;
@@ -20,6 +21,7 @@ export type SelectMenuProps = {
   className?: string;
   contentClassName?: string;
   placeholder?: string;
+  prefix?: ReactNode;
   disabled?: boolean;
   required?: boolean;
   name?: string;
@@ -79,6 +81,7 @@ export function SelectMenu({
   className,
   contentClassName,
   placeholder,
+  prefix,
   disabled,
   required,
   name,
@@ -100,6 +103,7 @@ export function SelectMenu({
       name={name}
     >
       <SelectPrimitive.Trigger id={id} aria-label={ariaLabel} aria-invalid={ariaInvalid || undefined} className={cn(triggerBase, className)}>
+        {prefix != null && <span className="shrink-0 font-normal text-stone-500">{prefix}</span>}
         {/* Every label sits in the same grid cell, so the control keeps the width of its longest option, as a native select does. */}
         <span className="grid min-w-0 flex-1 overflow-hidden">
           <span className="col-start-1 row-start-1 truncate"><SelectPrimitive.Value placeholder={placeholder} /></span>

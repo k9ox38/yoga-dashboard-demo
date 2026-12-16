@@ -1,18 +1,19 @@
 import { AlertTriangle, CalendarClock, EyeOff, Sparkles } from "lucide-react";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import type { ClassSession, ClassTemplate, Reservation } from "../data";
+import type { Reservation } from "../data";
 import { addDays } from "../../lib/dates";
-import { upcomingGroupLoad, upcomingSessions, type UpcomingSession } from "../../lib/reportMetrics";
+import { upcomingGroupLoad, type UpcomingSession } from "../../lib/reportMetrics";
 import {
-  SAMPLE_FILL_MONTHS, SAMPLE_FILL_PREVIOUS, SAMPLE_PRIVATE_MONTHS, SAMPLE_PRIVATE_PREVIOUS, SAMPLE_PRIVATE_SESSIONS,
-  SAMPLE_SESSIONS_MONTHS, SAMPLE_SESSIONS_PREVIOUS, attendanceRate, cancelRate, groupFill, noShowRate, periodSessions,
-  scheduleSuggestions, weekTotals, type CourseRow, type SlotRow, type Suggestion, type WeekTotals,
+  cancelRate, noShowRate, scheduleSuggestions, weekTotals, type CourseRow, type CourseType, type SlotRow, type Suggestion,
+  type WeekTotals,
 } from "../../lib/reportSamples";
 import { CourseTable, Heatmap } from "./CourseViews";
 import {
   Card, CardHeader, Insight, KpiGrid, LinkButton, LiveBadge, Meter, MetricDefinitions, SKY, STONE, GRID, TypeTag,
-  axisTick, cardClass, dayLabel, legendProps, pctChange, ptChange, tooltipProps, type Kpi,
+  axisTick, cardClass, dayLabel, legendProps, seriesKpi, tooltipProps, type Kpi, type PeriodSeries,
 } from "./ReportUi";
+
+export type WeekRow = WeekTotals & { week: string; partial: boolean };
 
 export type CoursesReport = {
   kpis: Kpi[];
@@ -21,38 +22,40 @@ export type CoursesReport = {
   upcoming: UpcomingSession[];
   suggestions: Suggestion[];
   weeks: Array<{ week: string; cancel: number; noShow: number }>;
+  /** Label of the last week when it is still running. */
+  runningWeek: string | null;
   recent: { cancel: number; noShow: number };
   previous: { cancel: number; noShow: number };
   absences: Reservation[];
+  type: CourseType;
   csv: Array<Array<string | number>>;
 };
 
 export function buildCoursesReport(input: {
-  slots: SlotRow[];
+  series: PeriodSeries;
   courses: CourseRow[];
-  weeks: Array<WeekTotals & { week: string }>;
-  sessions: ClassSession[];
-  templates: ClassTemplate[];
+  weeks: WeekRow[];
+  /** Classes in the next 7 days, within the filter. */
+  upcoming: UpcomingSession[];
+  /** Reservations within the filter. */
   reservations: Reservation[];
-  today: string;
+  type: CourseType;
 }): CoursesReport {
-  const { slots, courses, weeks, sessions, templates, reservations, today } = input;
-  const total = periodSessions(slots);
-  const fill = groupFill(slots);
+  const { series, courses, weeks, upcoming, reservations, type } = input;
   const recentWeeks = weekTotals(weeks.slice(-4));
   const previousWeeks = weekTotals(weeks.slice(-8, -4));
-  const recent = { attendance: attendanceRate(recentWeeks), cancel: cancelRate(recentWeeks), noShow: noShowRate(recentWeeks) };
-  const previous = { attendance: attendanceRate(previousWeeks), cancel: cancelRate(previousWeeks), noShow: noShowRate(previousWeeks) };
-  const upcoming = upcomingSessions(sessions, templates, today);
   const load = upcomingGroupLoad(upcoming);
+  const rate = (value: number) => `${one(value)}%`;
 
   const kpis: Kpi[] = [
-    { label: "授课节数", value: String(total.total), previous: `上期 ${SAMPLE_SESSIONS_PREVIOUS}`, change: pctChange(total.total, SAMPLE_SESSIONS_PREVIOUS), values: [...SAMPLE_SESSIONS_MONTHS, SAMPLE_SESSIONS_PREVIOUS, total.total] },
-    { label: "小班课满班率", value: `${fill}%`, previous: `上期 ${SAMPLE_FILL_PREVIOUS}%`, change: ptChange(fill, SAMPLE_FILL_PREVIOUS), values: [...SAMPLE_FILL_MONTHS, SAMPLE_FILL_PREVIOUS, fill] },
-    { label: "出勤率", value: `${one(recent.attendance)}%`, previous: `前 4 周 ${one(previous.attendance)}%`, change: ptChange(recent.attendance, previous.attendance), values: weeks.map((week) => attendanceRate(week)) },
-    { label: "取消率", value: `${one(recent.cancel)}%`, previous: `前 4 周 ${one(previous.cancel)}%`, change: ptChange(recent.cancel, previous.cancel, false), values: weeks.map((week) => cancelRate(week)) },
-    { label: "私教课时", value: `${SAMPLE_PRIVATE_SESSIONS} 节`, previous: `上期 ${SAMPLE_PRIVATE_PREVIOUS} 节`, change: pctChange(SAMPLE_PRIVATE_SESSIONS, SAMPLE_PRIVATE_PREVIOUS), values: [...SAMPLE_PRIVATE_MONTHS, SAMPLE_PRIVATE_PREVIOUS, SAMPLE_PRIVATE_SESSIONS] },
-    { label: "未来 7 天预约率", value: `${load.rate}%`, previous: `${load.classes} 节小班课 · 已约 ${load.booked}/${load.capacity}`, live: true },
+    seriesKpi(series, "授课节数", (f) => f.sessions),
+    seriesKpi(series, "小班课满班率", (f) => f.fill, { format: (value) => `${value}%`, change: "pt", empty: "私教为 1 对 1，不计满班率" }),
+    seriesKpi(series, "出勤率", (f) => f.attendanceRate, { format: rate, change: "pt" }),
+    seriesKpi(series, "取消率", (f) => f.cancelRate, { format: rate, change: "pt", higherIsGood: false }),
+    seriesKpi(series, "私教课时", (f) => (type === "小班课" ? null : f.privateSessions), { format: (value) => `${value} 节`, empty: "当前筛选为小班课" }),
+    load.classes
+      ? { label: "未来 7 天预约率", value: `${load.rate}%`, previous: `${load.classes} 节小班课 · 已约 ${load.booked}/${load.capacity}`, live: true }
+      : { label: "未来 7 天预约率", value: "—", previous: "未来 7 天没有公开的小班课", live: true },
   ];
 
   const absences = reservations
@@ -62,23 +65,26 @@ export function buildCoursesReport(input: {
   const csv: Array<Array<string | number>> = [
     ["课程表现（示例）"],
     ["课程", "类型", "教练 · 时段", "节数", "出勤人次", "满班率", "出勤率"],
-    ...courses.map((row) => [row.name, row.type, row.meta, row.sessions, row.attended, row.fill == null ? "—" : `${row.fill}%`, `${row.attendance}%`]),
+    ...courses.map((row) => [row.name, row.type, row.meta, row.sessions, row.attended, row.fill == null ? "—" : `${row.fill}%`, row.attendance == null ? "—" : `${one(row.attendance)}%`]),
     [],
     ["未来 7 天排课（实时）"],
     ["日期", "时间", "课程", "教练", "教室", "已约", "容量", "预约率", "是否公开"],
     ...upcoming.map((row) => [row.date, `${row.start}–${row.end}`, row.className, row.instructor, row.room, row.booked, row.format === "私教" ? "1 对 1" : row.capacity, row.rate == null ? "—" : `${row.rate}%`, row.isVisible ? "公开" : "未公开"]),
   ];
 
+  const last = weeks[weeks.length - 1];
   return {
     kpis,
-    slots,
+    slots: series.now.slots,
     courses,
     upcoming,
-    suggestions: scheduleSuggestions(slots, upcoming),
+    suggestions: scheduleSuggestions(series.now.slots, upcoming),
     weeks: weeks.map((week) => ({ week: week.week, cancel: cancelRate(week), noShow: noShowRate(week) })),
-    recent: { cancel: recent.cancel, noShow: recent.noShow },
-    previous: { cancel: previous.cancel, noShow: previous.noShow },
+    runningWeek: last?.partial ? last.week : null,
+    recent: { cancel: cancelRate(recentWeeks), noShow: noShowRate(recentWeeks) },
+    previous: { cancel: cancelRate(previousWeeks), noShow: noShowRate(previousWeeks) },
     absences,
+    type,
     csv,
   };
 }
@@ -104,7 +110,7 @@ export function CoursesTab({ report, today, onNavigate }: { report: CoursesRepor
         <Suggestions items={report.suggestions} onSchedule={() => onNavigate("/schedule")} />
       </div>
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-        <Heatmap slots={report.slots} />
+        <Heatmap slots={report.slots} emptyText={report.type === "私教" ? "私教为 1 对 1 预约，不计入时段热力图" : undefined} />
         <CancellationTrend report={report} />
       </div>
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[2fr_1fr]">
@@ -186,7 +192,7 @@ function CancellationTrend({ report }: { report: CoursesReport }) {
   return (
     <Card
       title="取消与缺席"
-      subtitle="最近 8 周 · 每周取消率与缺席率（示例）"
+      subtitle={`最近 8 周 · 每周取消率与缺席率（示例）${report.runningWeek ? ` · ${report.runningWeek} 当周截至今天` : ""}`}
       action={<div className="flex shrink-0 gap-4 text-xs text-stone-600"><span>近 4 周取消率 <b className="tabular-nums text-stone-900">{one(report.recent.cancel)}%</b></span><span>缺席率 <b className="tabular-nums text-stone-900">{one(report.recent.noShow)}%</b></span></div>}
     >
       <div className="h-[270px]">

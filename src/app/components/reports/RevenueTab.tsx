@@ -2,10 +2,11 @@ import { AlertTriangle, ArrowLeftRight, Clock, RotateCcw } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { DemoOrder, DemoReconRecord } from "../../lib/demoCommerce";
 import { orderTodos, pendingRecon, type PrepaidBalance, type PrepaidMember } from "../../lib/reportMetrics";
-import { channelSplit, financeMonths, type ChannelRow, type FinanceMonth, type SalesRow } from "../../lib/reportSamples";
+import { rangeDays } from "../../lib/reportPeriods";
+import { channelSplit, type ChannelRow, type CourseType, type FinanceMonth, type SalesRow } from "../../lib/reportSamples";
 import {
   CardHeader, EMERALD, GRID, Insight, KpiGrid, LinkButton, LiveBadge, Meter, MetricDefinitions, SKY, TypeTag,
-  axisTick, cardClass, legendProps, pctChange, tableHeadClass, tooltipProps, yuan, type Kpi,
+  axisTick, cardClass, legendProps, seriesKpi, tableHeadClass, tooltipProps, yuan, yuanAxis, type Kpi, type PeriodSeries,
 } from "./ReportUi";
 
 export type RevenueReport = {
@@ -17,46 +18,57 @@ export type RevenueReport = {
   channels: ChannelRow[];
   prepaid: PrepaidBalance;
   prepaidMembers: PrepaidMember[];
-  /** How many months of recognised revenue the prepaid balance covers. */
-  prepaidMonths: number;
+  /** How many months of recognised revenue the whole balance covers; null when a course type is picked or nothing was recognised. */
+  prepaidMonths: number | null;
   todos: ReturnType<typeof orderTodos>;
   recon: ReturnType<typeof pendingRecon>;
   csv: Array<Array<string | number>>;
 };
 
+/** Revenue recognised per 30 days at the period's pace. */
+const monthlyPace = (series: PeriodSeries) => {
+  const days = rangeDays(series.now.range);
+  return days ? (series.now.recognised / days) * 30 : 0;
+};
+
 export function buildRevenueReport(input: {
-  months: Array<{ key: string; label: string }>;
-  sales: SalesRow[];
-  refund: number;
+  series: PeriodSeries;
+  months: FinanceMonth[];
   prepaid: PrepaidBalance;
   prepaidMembers: PrepaidMember[];
   orders: DemoOrder[];
   reconRecords: DemoReconRecord[];
+  type: CourseType;
 }): RevenueReport {
-  const { sales, refund, prepaid, prepaidMembers } = input;
-  const gross = sales.reduce((sum, item) => sum + item.amount, 0);
-  const orders = sales.reduce((sum, item) => sum + item.orders, 0);
-  const months = financeMonths(input.months, { cash: gross - refund, orders, refund });
-  const now = months[months.length - 1];
-  const prev = months[months.length - 2];
-  const ticket = (month: FinanceMonth) => (month.orders ? month.gross / month.orders : 0);
-  const refundRate = (month: FinanceMonth) => (month.gross ? Math.round((month.refund / month.gross) * 1000) / 10 : 0);
-  const prepaidMonths = now.recognised ? Math.round((prepaid.total / now.recognised) * 10) / 10 : 0;
+  const { series, months, prepaid, prepaidMembers, type } = input;
+  const { sales, gross, orders } = series.now;
+  const ticket = (orderCount: number, amount: number) => (orderCount ? amount / orderCount : null);
+  const refundRate = (refund: number, amount: number) => (amount ? Math.round((refund / amount) * 1000) / 10 : 0);
+  // The live balance, narrowed to the course type when one is picked.
+  const balance = type === "私教" ? prepaid.privateValue : type === "小班课" ? prepaid.passValue : prepaid.total;
+  const pace = monthlyPace(series);
+  const coverage = (amount: number) => (pace ? Math.round((amount / pace) * 10) / 10 : null);
+  const balanceMonths = coverage(balance);
 
   const kpis: Kpi[] = [
-    { label: "现金收入", value: yuan(now.cash), previous: `上期 ${yuan(prev.cash)}`, change: pctChange(now.cash, prev.cash), values: months.map((month) => month.cash) },
-    { label: "消课确认收入", value: yuan(now.recognised), previous: `上期 ${yuan(prev.recognised)}`, change: pctChange(now.recognised, prev.recognised), values: months.map((month) => month.recognised) },
-    { label: "净增预收", value: yuan(now.netPrepaid), previous: `上期 ${yuan(prev.netPrepaid)}`, change: pctChange(now.netPrepaid, prev.netPrepaid), values: months.map((month) => month.netPrepaid) },
-    { label: "预收余额", value: yuan(prepaid.total), previous: `约 ${prepaidMonths} 个月的确认收入`, live: true },
-    { label: "退款", value: yuan(now.refund), previous: `上期 ${yuan(prev.refund)} · 退款率 ${refundRate(now)}%`, change: pctChange(now.refund, prev.refund, false), values: months.map((month) => month.refund) },
-    { label: "客单价", value: yuan(ticket(now)), previous: `上期 ${yuan(ticket(prev))} · ${now.orders} 单`, change: pctChange(ticket(now), ticket(prev)), values: months.map(ticket) },
+    seriesKpi(series, "现金收入", (f) => f.cash, { format: yuan }),
+    seriesKpi(series, "消课确认收入", (f) => f.recognised, { format: yuan }),
+    seriesKpi(series, "净增预收", (f) => f.cash - f.recognised, { format: signedYuan, change: "yuan" }),
+    {
+      label: type === "全部" ? "预收余额" : `预收余额 · ${type}`,
+      value: yuan(balance),
+      previous: balanceMonths == null ? "本期暂无消课确认收入" : `约 ${balanceMonths} 个月的确认收入`,
+      live: true,
+    },
+    seriesKpi(series, "退款", (f) => f.refund, { format: yuan, higherIsGood: false, note: (f) => `退款率 ${refundRate(f.refund, f.gross)}%` }),
+    seriesKpi(series, "客单价", (f) => ticket(f.orders, f.gross), { format: yuan, empty: "本期暂无已支付订单", note: (f) => `${f.orders} 单` }),
   ];
 
   const channels = channelSplit(gross, orders);
   const csv: Array<Array<string | number>> = [
     ["月度收入明细（示例）"],
     ["月份", "订单数", "销售额", "退款", "现金收入", "消课确认收入", "净增预收"],
-    ...[...months].reverse().map((month) => [month.key, month.orders, month.gross, month.refund, month.cash, month.recognised, month.netPrepaid]),
+    ...[...months].reverse().map((month) => [month.partial ? `${month.key}（截至今天）` : month.key, month.orders, month.gross, month.refund, month.cash, month.recognised, month.netPrepaid]),
     [],
     ["产品销售（示例）"],
     ["产品", "类型", "单价", "订单数", "销售额"],
@@ -72,10 +84,12 @@ export function buildRevenueReport(input: {
   ];
 
   return {
-    kpis, months, sales, gross, orders, channels, prepaid, prepaidMembers, prepaidMonths,
+    kpis, months, sales, gross, orders, channels, prepaid, prepaidMembers, prepaidMonths: type === "全部" ? coverage(prepaid.total) : null,
     todos: orderTodos(input.orders), recon: pendingRecon(input.reconRecords), csv,
   };
 }
+
+const signedYuan = (value: number) => `${value < 0 ? "−" : "+"}${yuan(Math.abs(value))}`;
 
 export const REVENUE_METRICS: Array<[string, string]> = [
   ["销售额", "已支付订单标价合计（含后续退款）"],
@@ -110,15 +124,17 @@ function MonthlyFinance({ months }: { months: FinanceMonth[] }) {
     orders: sum.orders + month.orders, gross: sum.gross + month.gross, refund: sum.refund + month.refund,
     cash: sum.cash + month.cash, recognised: sum.recognised + month.recognised, netPrepaid: sum.netPrepaid + month.netPrepaid,
   }), { orders: 0, gross: 0, refund: 0, cash: 0, recognised: 0, netPrepaid: 0 });
+  const running = recent.find((month) => month.partial);
+  const axis = yuanAxis(Math.max(...recent.flatMap((month) => [month.cash, month.recognised])));
   return (
     <section className={`${cardClass} overflow-hidden`}>
-      <CardHeader title="月度收入明细" subtitle="近 6 个月 · 单位：元（示例）" />
+      <CardHeader title="月度收入明细" subtitle={`近 6 个月 · 单位：元（示例）${running ? ` · ${running.month}截至今天` : ""}`} />
       <div className="h-[220px] px-3 pt-4">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={recent} margin={{ top: 4, right: 12, left: 4, bottom: 0 }} barGap={2}>
             <CartesianGrid stroke={GRID} vertical={false} />
             <XAxis dataKey="month" tick={axisTick} axisLine={false} tickLine={false} />
-            <YAxis domain={[0, 20000]} ticks={[0, 5000, 10000, 15000, 20000]} tickFormatter={(value) => (value === 0 ? "0" : `${value / 10000}万`)} tick={axisTick} axisLine={false} tickLine={false} width={42} />
+            <YAxis domain={axis.domain} ticks={axis.ticks} tickFormatter={axis.tickFormatter} tick={axisTick} axisLine={false} tickLine={false} width={42} />
             <Tooltip {...tooltipProps} cursor={{ fill: "#F5F5F4" }} formatter={(value, name) => [yuan(Number(value)), name]} />
             <Legend verticalAlign="top" align="left" height={28} {...legendProps} />
             <Bar dataKey="cash" name="现金收入" fill={EMERALD} radius={[3, 3, 0, 0]} maxBarSize={28} />
@@ -140,9 +156,9 @@ function MonthlyFinance({ months }: { months: FinanceMonth[] }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((month, index) => (
+            {rows.map((month) => (
               <tr key={month.key} className="border-t border-stone-100 tabular-nums text-stone-700">
-                <td className="px-5 py-2.5 text-stone-900">{month.key}{index === 0 && <span className="ml-2 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-700">本期</span>}</td>
+                <td className="px-5 py-2.5 text-stone-900">{month.key}{month.partial && <span className="ml-2 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-600">截至今天</span>}</td>
                 <td className="px-4 text-right">{month.orders}</td>
                 <td className="px-4 text-right">{yuan(month.gross)}</td>
                 <td className="px-4 text-right">{month.refund ? <span className="text-rose-700">−{yuan(month.refund)}</span> : "—"}</td>
@@ -190,7 +206,7 @@ function PrepaidBreakdown({ report, onMembers }: { report: RevenueReport; onMemb
           <div className="flex justify-between gap-3"><span className="flex items-center gap-1.5"><i className="size-2.5 rounded-sm bg-amber-600" />私教剩余 {prepaid.privateSessions} 节</span><span className="tabular-nums">{yuan(prepaid.privateValue)}</span></div>
           <div className="flex justify-between gap-3"><span className="flex items-center gap-1.5"><i className="size-2.5 rounded-sm bg-emerald-700" />月卡 / 季卡 {prepaid.activePasses} 张未用天数</span><span className="tabular-nums">{yuan(prepaid.passValue)}</span></div>
         </div>
-        <Insight>预收余额约等于 {report.prepaidMonths} 个月的消课确认收入，其中私教占 {privateShare}%，需要排够私教课，会员才能在有效期内用完。</Insight>
+        <Insight>{report.prepaidMonths == null ? `预收余额中私教占 ${privateShare}%` : `预收余额约等于 ${report.prepaidMonths} 个月的消课确认收入，其中私教占 ${privateShare}%`}，需要排够私教课，会员才能在有效期内用完。</Insight>
       </div>
       <div className="mt-4 flex-1 border-t border-stone-100">
         <div className="px-5 pb-1 pt-3 text-[11px] uppercase tracking-wider text-stone-500">余额最多的会员</div>
@@ -228,6 +244,7 @@ function ProductSales({ report, onPackages }: { report: RevenueReport; onPackage
             </tr>
           </thead>
           <tbody>
+            {report.sales.length === 0 && <tr><td colSpan={6} className="px-5 py-10 text-center text-sm text-stone-500">本期当前筛选下暂无已支付订单</td></tr>}
             {report.sales.map((row) => (
               <tr key={row.packageId} className="border-t border-stone-100 tabular-nums text-stone-700">
                 <td className="px-5 py-3 font-medium text-stone-900">{row.name}</td>
@@ -244,7 +261,7 @@ function ProductSales({ report, onPackages }: { report: RevenueReport; onPackage
               <td className="px-5 py-2.5" colSpan={3}>合计</td>
               <td className="px-4 text-right">{report.orders}</td>
               <td className="px-4"><span className="block w-full text-right">{yuan(report.gross)}</span></td>
-              <td className="px-5 text-right">100%</td>
+              <td className="px-5 text-right">{report.gross ? "100%" : "—"}</td>
             </tr>
           </tfoot>
         </table>

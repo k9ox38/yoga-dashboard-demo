@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Lightbulb } from "lucide-react";
 import { Line, LineChart, ResponsiveContainer, Tooltip } from "recharts";
 import { parseLocalDate } from "../../lib/dates";
+import type { PeriodFigures } from "../../lib/reportSamples";
 
 /* Shared building blocks for the 数据报表 tabs. */
 
@@ -31,18 +32,70 @@ export const legendProps = {
 export const yuan = (value: number) => `¥${Math.round(value).toLocaleString()}`;
 export const pct = (value: number, digits = 0) => `${value.toFixed(digits)}%`;
 
-export type Change = { text: string; up: boolean; good: boolean };
-export type Kpi = { label: string; value: string; previous: string; change?: Change; values?: number[]; live?: boolean };
+/** `flat` when the change rounds to nothing, so the badge reads 持平 rather than a 0 change. */
+export type Change = { text: string; up: boolean; good: boolean; flat?: boolean };
+export type Kpi = { label: string; value: string; previous: string; change?: Change; values?: Array<number | null>; live?: boolean };
+
+/** A period's figures, the figures it is compared with, and the same window in recent periods (oldest first). */
+export type PeriodSeries = { now: PeriodFigures; prev: PeriodFigures; trend: PeriodFigures[]; short: string };
 
 export function pctChange(current: number, previous: number, higherIsGood = true): Change {
   const diff = previous === 0 ? 0 : ((current - previous) / previous) * 100;
-  return { text: `${Math.abs(diff).toFixed(1)}%`, up: diff >= 0, good: (diff >= 0) === higherIsGood };
+  return { text: `${Math.abs(diff).toFixed(1)}%`, up: diff >= 0, good: (diff >= 0) === higherIsGood, flat: Math.abs(diff) < 0.05 };
 }
 
 /** Change in percentage points; one decimal at most, so 93.5 vs 93.4 reads 0.1pt. */
 export function ptChange(current: number, previous: number, higherIsGood = true): Change {
   const diff = Math.round((current - previous) * 10) / 10;
-  return { text: `${Math.abs(diff)}pt`, up: diff >= 0, good: (diff >= 0) === higherIsGood };
+  return { text: `${Math.abs(diff)}pt`, up: diff >= 0, good: (diff >= 0) === higherIsGood, flat: diff === 0 };
+}
+
+/** Change in yuan, for figures that can be negative (such as 净增预收). */
+export function yuanChange(current: number, previous: number, higherIsGood = true): Change {
+  const diff = Math.round(current - previous);
+  return { text: yuan(Math.abs(diff)), up: diff >= 0, good: (diff >= 0) === higherIsGood, flat: diff === 0 };
+}
+
+type SeriesKpiOptions = {
+  format?: (value: number) => string;
+  /** pct: relative change; pt: percentage points; yuan: difference in yuan. */
+  change?: "pct" | "pt" | "yuan";
+  higherIsGood?: boolean;
+  /** Shown under the value when the figure does not apply to the current filter. */
+  empty?: string;
+  /** Extra detail after the comparison, such as 退款率. */
+  note?: (figures: PeriodFigures) => string;
+};
+
+/** A KPI card for a sample figure: the period's value, the comparison and a trend line. */
+export function seriesKpi(series: PeriodSeries, label: string, pick: (figures: PeriodFigures) => number | null, options: SeriesKpiOptions = {}): Kpi {
+  const { format = (value) => value.toLocaleString(), change = "pct", higherIsGood = true, empty = "当前筛选下无此指标", note } = options;
+  const now = pick(series.now);
+  if (now == null) return { label, value: "—", previous: empty };
+  const prev = pick(series.prev);
+  const extra = note ? ` · ${note(series.now)}` : "";
+  const diff = prev == null ? undefined
+    : change === "pt" ? ptChange(now, prev, higherIsGood)
+    : change === "yuan" ? yuanChange(now, prev, higherIsGood)
+    : prev === 0 ? undefined : pctChange(now, prev, higherIsGood);
+  return {
+    label,
+    value: format(now),
+    previous: `${series.short} ${prev == null ? "—" : format(prev)}${extra}`,
+    change: diff,
+    values: series.trend.map(pick),
+  };
+}
+
+/** Y axis for amounts in yuan: 0 up to a round number above `max`, with at most five steps. */
+export function yuanAxis(max: number) {
+  const step = [1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000].find((value) => max / value <= 5) ?? 500000;
+  const top = Math.max(step, Math.ceil(max / step) * step);
+  return {
+    domain: [0, top] as [number, number],
+    ticks: Array.from({ length: top / step + 1 }, (_, index) => index * step),
+    tickFormatter: (value: number) => (value === 0 ? "0" : step >= 5000 ? `${value / 10000}万` : `${value / 1000}千`),
+  };
 }
 
 export function KpiGrid({ kpis }: { kpis: Kpi[] }) {
@@ -100,6 +153,7 @@ export function LinkButton({ onClick, children }: { onClick: () => void; childre
 }
 
 export function Trend({ change }: { change: Change }) {
+  if (change.flat) return <span className="inline-flex items-center rounded-full bg-stone-100 px-2 py-1 text-[11px] font-medium text-stone-600">持平</span>;
   const Arrow = change.up ? ArrowUpRight : ArrowDownRight;
   return <span className={`inline-flex items-center gap-0.5 rounded-full px-2 py-1 text-[11px] font-medium ${change.good ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}><Arrow className="size-3" aria-hidden /><span className="sr-only">{change.up ? "增加" : "减少"}</span>{change.text}</span>;
 }
