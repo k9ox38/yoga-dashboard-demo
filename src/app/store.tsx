@@ -15,13 +15,13 @@ import {
   type InstructorActivity,
   type Member,
   type MemberActivity,
-  type MemberCard,
   type PackageProduct,
   type Reservation,
 } from "./components/data";
 import { addDays, localDate, localDateTime } from "./lib/dates";
 import { computeMonthlyStatus, isMonthlyBookable } from "./lib/cardStatus";
 import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoReconRecord, type PayChannel } from "./lib/demoCommerce";
+import { cardForOrder, grantCard, memberActivity, refundCard, withOrderCards } from "./lib/memberCards";
 
 type ModalState =
   | { kind: "none" }
@@ -74,9 +74,13 @@ export type Store = {
   addReservation: (reservation: Reservation) => void;
   updateReservationStatus: (id: string, status: Reservation["status"]) => void;
   canBook: (member: Member, session: ClassSession) => BookingEligibility;
+  /** Adds an order; a paid one also gives the member its card. */
   addOrder: (order: DemoOrder) => void;
   updateOrder: (id: string, changes: Partial<DemoOrder>) => void;
-  resetOrders: () => void;
+  /** 确认支付: marks a 待支付 order paid and gives the member its card. */
+  payOrder: (id: string) => void;
+  /** 确认退款: completes a 退款中 refund and ends the card the order bought. */
+  refundOrder: (id: string) => void;
   updateReconRecords: (update: (records: DemoReconRecord[]) => DemoReconRecord[]) => void;
   resetReconRecords: () => void;
 };
@@ -84,11 +88,8 @@ export type Store = {
 /** Payment options on 办理购卡, as order channels. */
 const PAYMENT_CHANNELS: Record<string, PayChannel> = { 微信: "微信支付", 线下现金: "现金" };
 
-const createActivity = (activity: Omit<MemberActivity, "id" | "time">): MemberActivity => ({
-  ...activity,
-  id: crypto.randomUUID(),
-  time: new Date().toLocaleString("zh-CN", { hour12: false }),
-});
+const createActivity = (activity: Omit<MemberActivity, "id" | "time">): MemberActivity => memberActivity(activity.description, activity.actor);
+const ORDER_ACTOR = "管理员 · 订单管理";
 const createInstructorActivity = (description: string): InstructorActivity => ({
   id: crypto.randomUUID(),
   time: new Date().toLocaleString("zh-CN", { hour12: false }),
@@ -99,7 +100,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [templates, setTemplates] = useState<ClassTemplate[]>(seedT);
   const [sessions, setSessions] = useState<ClassSession[]>(seedS);
   const [instructors, setInstructors] = useState<Instructor[]>(seedI);
-  const [members, setMembers] = useState<Member[]>(seedMembers);
+  const [members, setMembers] = useState<Member[]>(() => withOrderCards(seedMembers, demoOrders, seedPackages, localDate()));
   const [packages, setPackages] = useState<PackageProduct[]>(seedPackages);
   const [reservations, setReservations] = useState<Reservation[]>(seedReservations);
   const [orders, setOrders] = useState<DemoOrder[]>(demoOrders);
@@ -123,6 +124,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       : { ok: false, reason: "无有效月卡", benefit: "无" };
   };
 
+  /** Gives the member the card a paid order bought (once per order). */
+  const grantOrderCard = (order: DemoOrder) => {
+    const product = packages.find((item) => item.id === order.packageId) ?? packages.find((item) => item.code === order.packageCode);
+    if (!product) return;
+    setMembers((prev) => prev.map((member) => member.id === order.memberId && !member.cards.some((card) => card.orderId === order.id)
+      ? grantCard(member, product, { today: localDate(), actor: ORDER_ACTOR, order })
+      : member));
+  };
+
   const value: Store = {
     templates,
     sessions,
@@ -132,9 +142,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     reservations,
     orders,
     reconRecords,
-    addOrder: (order) => setOrders((prev) => [order, ...prev]),
+    addOrder: (order) => {
+      setOrders((prev) => [order, ...prev]);
+      if (order.status === "已支付") grantOrderCard(order);
+    },
     updateOrder: (id, changes) => setOrders((prev) => prev.map((order) => order.id === id ? { ...order, ...changes } : order)),
-    resetOrders: () => setOrders(demoOrders),
+    payOrder: (id) => {
+      const order = orders.find((item) => item.id === id);
+      if (!order || order.status !== "待支付") return;
+      const paid: DemoOrder = { ...order, status: "已支付", paidAt: localDateTime(), transactionNo: `OFFLINE-${Date.now()}`, pointsEarned: Math.floor(order.actualAmount * 10) };
+      setOrders((prev) => prev.map((item) => item.id === id ? paid : item));
+      grantOrderCard(paid);
+    },
+    refundOrder: (id) => {
+      const order = orders.find((item) => item.id === id);
+      if (!order || order.status !== "退款中") return;
+      setOrders((prev) => prev.map((item) => item.id === id ? { ...item, status: "已退款", refundedAt: localDateTime() } : item));
+      setMembers((prev) => prev.map((member) => {
+        if (member.id !== order.memberId) return member;
+        const card = cardForOrder(member, order);
+        return card ? refundCard(member, card.id, packages, { today: localDate(), actor: ORDER_ACTOR, order, amount: order.refundAmount ?? order.actualAmount }) : member;
+      }));
+    },
     updateReconRecords: (update) => setReconRecords(update),
     resetReconRecords: () => setReconRecords(demoReconRecords),
     canBook,
@@ -200,70 +229,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setPackages((prev) => prev.map((product) => product.id === id ? { ...product, status: product.status === "上架中" ? "已下架" : "上架中" } : product)),
     purchasePackage: (memberId, packageId, payment) => {
       const product = packages.find((item) => item.id === packageId);
-      if (!product || product.status !== "上架中") return;
-      const today = localDate();
       const buyer = members.find((member) => member.id === memberId);
-      if (buyer) {
-        // A purchase is an order: it shows in 订单管理 and in the revenue reports.
-        const paidAt = localDateTime();
-        const channel = PAYMENT_CHANNELS[payment] ?? "其他";
-        setOrders((prev) => [{
-          id: `o_${crypto.randomUUID().slice(0, 8)}`,
-          orderNo: nextOrderNo(prev, today),
-          memberId,
-          userName: buyer.name,
-          userPhone: buyer.phone,
-          packageId: product.id,
-          packageName: product.name,
-          packageCode: product.code,
-          payChannel: channel,
-          totalAmount: product.price,
-          pointsDeduction: 0,
-          actualAmount: product.price,
-          pointsEarned: Math.floor(product.price * 10),
-          status: "已支付",
-          transactionNo: `MEMBER-${Date.now()}`,
-          createdAt: paidAt,
-          paidAt,
-          remark: `会员页办理购卡 · ${payment}`,
-        }, ...prev]);
-      }
-      setMembers((prev) => prev.map((member) => {
-        if (member.id !== memberId) return member;
-        const isPass = product.type === "pass";
-        const isPrivate = product.scope === "private";
-        const expiryBase = isPass && member.expiry && member.expiry > today ? member.expiry : today;
-        const card: MemberCard = {
-          id: `${member.id}-${product.id}-${crypto.randomUUID().slice(0, 8)}`,
-          packageId: product.id,
-          remainingSessions: product.type === "class_pack" ? product.sessions ?? 0 : undefined,
-          totalSessions: product.type === "class_pack" ? product.sessions ?? 0 : undefined,
-          expireAt: product.validDays ? addDays(expiryBase, product.validDays) : undefined,
-          purchasedAt: today,
-          activatedAt: today,
-          frozen: false,
-          refunded: false,
-          activities: [],
-        };
-        const next = {
-          ...member,
-          cards: [card, ...member.cards],
-          monthlyPackageId: isPass ? product.id : member.monthlyPackageId,
-          monthlyPurchasedAt: isPass ? today : member.monthlyPurchasedAt,
-          monthlyActivatedAt: isPass ? today : member.monthlyActivatedAt,
-          expiry: isPass ? card.expireAt : member.expiry,
-          monthlyFrozen: isPass ? false : member.monthlyFrozen,
-          monthlyRefunded: isPass ? false : member.monthlyRefunded,
-          privatePackageId: isPrivate ? product.id : member.privatePackageId,
-          privatePurchasedAt: isPrivate ? today : member.privatePurchasedAt,
-          privateActivatedAt: isPrivate ? today : member.privateActivatedAt,
-          privateRemaining: isPrivate ? member.privateRemaining + (product.sessions ?? 0) : member.privateRemaining,
-          privateFrozen: isPrivate ? false : member.privateFrozen,
-          privateRefunded: isPrivate ? false : member.privateRefunded,
-          activities: [createActivity({ description: `${isPass && member.monthlyStatus !== "暂无月卡" ? "续费" : "办理"}：${product.name}`, actor: `管理员 · ${payment}` }), ...member.activities],
-        };
-        return { ...next, monthlyStatus: computeMonthlyStatus(next, today) };
-      }));
+      if (!product || product.status !== "上架中" || !buyer) return;
+      const today = localDate();
+      // A purchase is an order: it shows in 订单管理 and in the revenue reports, and owns the card.
+      const paidAt = localDateTime();
+      const order: DemoOrder = {
+        id: `o_${crypto.randomUUID().slice(0, 8)}`,
+        orderNo: nextOrderNo(orders, today),
+        memberId,
+        userName: buyer.name,
+        userPhone: buyer.phone,
+        packageId: product.id,
+        packageName: product.name,
+        packageCode: product.code,
+        payChannel: PAYMENT_CHANNELS[payment] ?? "其他",
+        totalAmount: product.price,
+        pointsDeduction: 0,
+        actualAmount: product.price,
+        pointsEarned: Math.floor(product.price * 10),
+        status: "已支付",
+        transactionNo: `MEMBER-${Date.now()}`,
+        createdAt: paidAt,
+        paidAt,
+        remark: `会员页办理购卡 · ${payment}`,
+      };
+      setOrders((prev) => [order, ...prev]);
+      setMembers((prev) => prev.map((member) => member.id === memberId ? grantCard(member, product, { today, actor: `管理员 · ${payment}`, order }) : member));
     },
     extendCard: (memberId, cardId, days) =>
       setMembers((prev) => prev.map((member) => {
@@ -317,7 +309,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setMembers((prev) => prev.map((member) => {
         if (member.id !== reservation.memberId) return member;
         const chargedCardId = reservation.benefit === "扣次 1 次"
-          ? member.cards.find((card) => card.packageId === member.privatePackageId && (card.remainingSessions ?? 0) > 0)?.id
+          ? member.cards.find((card) => card.packageId === member.privatePackageId && !card.refunded && (card.remainingSessions ?? 0) > 0)?.id
           : undefined;
         return {
           ...member,

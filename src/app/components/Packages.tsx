@@ -159,6 +159,7 @@ function CardsTab({ cards, members }: { cards: UserCard[]; members: Member[] }) 
             const privateCard = memberCards.find((card) => card.product.scope === "private");
             const activeCard = memberCards.find((card) => cardStatus(card, card.product) === "生效中");
             const extensionCard = pass && cardStatus(pass, pass.product) === "生效中" ? pass : undefined;
+            const adjustCard = privateCard && !privateCard.refunded ? privateCard : undefined;
             return <tr key={member.id} className="h-16 border-t border-stone-100 hover:bg-stone-50/70">
               <td className="px-5"><div className="font-semibold text-stone-900">{member.name}</div><div className="mt-0.5 text-xs text-stone-400">{member.phone}</div></td>
               <td className="px-5">{pass ? <CardCell card={pass} /> : <span className="text-stone-400">—</span>}</td>
@@ -168,8 +169,8 @@ function CardsTab({ cards, members }: { cards: UserCard[]; members: Member[] }) 
                 {menuId === member.id && <><button className="fixed inset-0 z-10 cursor-default" aria-label="关闭菜单" onClick={() => setMenuId(null)} /><div className="absolute right-5 top-12 z-20 w-36 rounded-lg border border-stone-200 bg-white p-1.5 shadow-lg">
                   {extensionCard && <MenuButton onClick={() => { setAction({ card: extensionCard, kind: "extend" }); setMenuId(null); }}>延期</MenuButton>}
                   {activeCard && <MenuButton onClick={() => freeze(activeCard)}>{activeCard.frozen ? "解冻" : "冻结"}</MenuButton>}
-                  {privateCard && <MenuButton onClick={() => { setAction({ card: privateCard, kind: "adjust" }); setMenuId(null); }}>调整次数</MenuButton>}
-                  {!extensionCard && !activeCard && !privateCard && <div className="px-3 py-2 text-xs text-stone-400">暂无可用操作</div>}
+                  {adjustCard && <MenuButton onClick={() => { setAction({ card: adjustCard, kind: "adjust" }); setMenuId(null); }}>调整次数</MenuButton>}
+                  {!extensionCard && !activeCard && !adjustCard && <div className="px-3 py-2 text-xs text-stone-400">暂无可用操作</div>}
                 </div></>}
               </td>
             </tr>;

@@ -31,6 +31,8 @@ export type CardActivity = {
 export type MemberCard = {
   id: string;
   packageId: string;
+  /** The paid order this card came from; refunding that order ends the card. */
+  orderId?: string;
   remainingSessions?: number;
   totalSessions?: number;
   expireAt?: string;

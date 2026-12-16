@@ -177,7 +177,7 @@ export type PrepaidMember = {
   /** Unrounded, so the per-member values add up exactly to the balance. */
   privateValue: number;
   passName?: string;
-  /** Days left on an active pass; undefined for a pass waiting to be activated. */
+  /** Days left on active passes, renewals included; undefined while the only pass waits to be activated. */
   passDaysLeft?: number;
   passPending: boolean;
   passValue: number;
@@ -200,19 +200,25 @@ export function prepaidByMember(members: Member[], packages: PackageProduct[], t
       let passDaysLeft: number | undefined;
       let passPending = false;
       let passName: string | undefined;
-      const pass = product(member.monthlyPackageId);
-      if (pass?.validDays && !member.monthlyRefunded) {
-        const status = computeMonthlyStatus(member, today);
-        if (status === "待激活") {
+      // Each pass card is valued over its own window, so a renewal that starts when the current
+      // pass ends counts in full. Refunded, expired and frozen passes count for nothing.
+      const passCards = member.cards
+        .filter((card) => product(card.packageId)?.type === "pass" && !card.refunded)
+        .sort((a, b) => b.purchasedAt.localeCompare(a.purchasedAt));
+      for (const card of passCards) {
+        const pass = product(card.packageId);
+        if (!pass?.validDays) continue;
+        if (!card.activatedAt) {
           passPending = true;
-          passName = pass.name;
-          passValue = pass.price;
-        } else if (isMonthlyBookable(member, today) && member.expiry) {
-          passDaysLeft = Math.min(pass.validDays, daysBetween(today, member.expiry) + 1);
-          passName = pass.name;
-          passValue = (pass.price * passDaysLeft) / pass.validDays;
-        }
+          passValue += pass.price;
+        } else if (!card.frozen && card.expireAt && card.expireAt >= today) {
+          const days = Math.min(pass.validDays, daysBetween(today, card.expireAt) + 1);
+          passDaysLeft = (passDaysLeft ?? 0) + days;
+          passValue += (pass.price * days) / pass.validDays;
+        } else continue;
+        passName ??= pass.name;
       }
+      if (passDaysLeft != null) passPending = false;
       if (!privateSessions && !passName) return [];
       return [{ id: member.id, name: member.name, privateSessions, privateValue, passName, passDaysLeft, passPending, passValue, total: privateValue + passValue }];
     })

@@ -1,8 +1,9 @@
 import { useEffect, useState, useMemo } from "react";
 import { Search, RefreshCw, Plus, X, ChevronRight, AlertCircle, CheckCircle2, Clock } from "lucide-react";
 import { useStore } from "../store-context";
-import { localDateTime } from "../lib/dates";
+import { localDate, localDateTime } from "../lib/dates";
 import type { DemoOrder, OrderStatus, PayChannel } from "../lib/demoCommerce";
+import { cardBalanceText, cardForOrder } from "../lib/memberCards";
 import { DateRangePicker } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
 
@@ -33,7 +34,7 @@ const statusBadge: Record<OrderStatus, string> = {
 /* ─── Main component ─────────────────────────────── */
 
 export function Orders() {
-  const { members, packages, orders, addOrder, updateOrder, resetOrders } = useStore();
+  const { members, packages, orders, addOrder, updateOrder, payOrder, refundOrder } = useStore();
   const memberOptions = members.map((member) => ({ id: member.id, name: member.name, phone: member.phone }));
   const packageOptions = packages.filter((item) => item.status === "上架中").map((item) => ({ id: item.id, code: item.code, name: item.name, price: item.price }));
   const [modal, setModal]       = useState<ModalState>({ kind: "none" });
@@ -43,6 +44,7 @@ export function Orders() {
   const [fChannel, setFChannel] = useState<"" | PayChannel>("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo]     = useState("");
+  const [refreshing, setRefreshing] = useState(false);
 
   const filtered = useMemo(() => orders.filter((o) => {
     if (search && !o.orderNo.includes(search) && !o.userName.includes(search)) return false;
@@ -65,12 +67,37 @@ export function Orders() {
   const update = (id: string, patch: Partial<Order>) => updateOrder(id, patch);
 
   const confirmPay = (o: Order) => {
-    update(o.id, { status: "已支付", paidAt: localDateTime(), transactionNo: `OFFLINE-${Date.now()}` });
+    payOrder(o.id);
     setModal({ kind: "none" });
   };
   const confirmRefund = (o: Order) => {
-    update(o.id, { status: "已退款", refundedAt: localDateTime() });
+    refundOrder(o.id);
     setModal({ kind: "none" });
+  };
+  /** What paying or refunding this order does to the member's cards, in words. */
+  const cardNote = (o: Order, step: "pay" | "refund_request" | "refund"): string => {
+    const member = members.find((item) => item.id === o.memberId);
+    if (!member) return "该订单未关联会员，不涉及会员卡包。";
+    if (step === "pay") {
+      const product = packages.find((item) => item.id === o.packageId);
+      const effect = product?.type === "pass"
+        ? member.expiry && member.expiry > localDate() && !member.monthlyRefunded ? `，接在当前有效期（至 ${member.expiry}）之后` : "，立即生效"
+        : product?.sessions ? `，增加 ${product.sessions} 次` : "";
+      return `将同时为 ${member.name} 开通「${o.packageName}」${effect}。`;
+    }
+    const card = cardForOrder(member, o);
+    if (!card) return "未找到该订单对应的会员卡包，仅退款，会员卡包不变。";
+    const product = packages.find((item) => item.id === card.packageId);
+    const name = product?.name ?? o.packageName;
+    if (card.refunded) return `${member.name} 的「${name}」已是退款状态。`;
+    const balance = cardBalanceText(card, product);
+    return step === "refund"
+      ? `${member.name} 的「${name}」（${balance}）将同时失效，不能再用于预约。`
+      : `对应卡包：「${name}」· ${balance}。确认退款后该卡包失效。`;
+  };
+  const refresh = () => {
+    setRefreshing(true);
+    window.setTimeout(() => setRefreshing(false), 500);
   };
   const closeOrder = (o: Order) => {
     update(o.id, { status: "已关闭" });
@@ -141,8 +168,8 @@ export function Orders() {
         <button onClick={() => setModal({ kind: "offline" })} className="h-9 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-700 flex items-center gap-1.5">
           <Plus className="w-3.5 h-3.5" /> 线下录入
         </button>
-        <button onClick={resetOrders} className="h-9 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-600 flex items-center gap-1.5">
-          <RefreshCw className="w-3.5 h-3.5" /> 刷新
+        <button onClick={refresh} className="h-9 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-600 flex items-center gap-1.5">
+          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} /> 刷新
         </button>
       </div>
 
@@ -180,9 +207,9 @@ export function Orders() {
       {/* Modals */}
       {selectedOrder && <OrderDetailDrawer order={selectedOrder} onClose={() => setSelectedId(null)} onAction={(action) => { if (action === "pay") setModal({ kind: "confirm_pay", order: selectedOrder }); else if (action === "refund") setModal({ kind: "refund", order: selectedOrder }); else if (action === "confirm_refund") setModal({ kind: "confirm_refund", order: selectedOrder }); else setModal({ kind: "close_order", order: selectedOrder }); }} />}
       {modal.kind === "offline"        && <OfflineOrderModal members={memberOptions} packages={packageOptions} onClose={() => setModal({ kind: "none" })} onSubmit={submitOffline} />}
-      {modal.kind === "confirm_pay"    && <ConfirmModal title="确认支付" desc={`确认将订单 ${modal.order.orderNo} 标记为「已支付」？\n实付金额 ¥${modal.order.actualAmount.toLocaleString()}，将同时为用户激活对应卡包。`} confirmLabel="确认已支付" confirmCls="bg-emerald-600 hover:bg-emerald-700 text-white" onClose={() => setModal({ kind: "none" })} onConfirm={() => confirmPay(modal.order)} />}
-      {modal.kind === "refund"         && <RefundModal order={modal.order} onClose={() => setModal({ kind: "none" })} onSubmit={(amount, reason) => submitRefund(modal.order, amount, reason)} />}
-      {modal.kind === "confirm_refund" && <ConfirmModal title="确认退款" desc={`确认向 ${modal.order.userName} 退款 ¥${modal.order.actualAmount.toLocaleString()}？\n退款原因：${modal.order.refundReason ?? "—"}\n操作不可撤销，请确认无误。`} confirmLabel="确认退款" confirmCls="bg-rose-600 hover:bg-rose-700 text-white" onClose={() => setModal({ kind: "none" })} onConfirm={() => confirmRefund(modal.order)} />}
+      {modal.kind === "confirm_pay"    && <ConfirmModal title="确认支付" desc={`确认将订单 ${modal.order.orderNo} 标记为「已支付」？\n实付金额 ¥${modal.order.actualAmount.toLocaleString()}。\n${cardNote(modal.order, "pay")}`} confirmLabel="确认已支付" confirmCls="bg-emerald-600 hover:bg-emerald-700 text-white" onClose={() => setModal({ kind: "none" })} onConfirm={() => confirmPay(modal.order)} />}
+      {modal.kind === "refund"         && <RefundModal order={modal.order} cardNote={cardNote(modal.order, "refund_request")} onClose={() => setModal({ kind: "none" })} onSubmit={(amount, reason) => submitRefund(modal.order, amount, reason)} />}
+      {modal.kind === "confirm_refund" && <ConfirmModal title="确认退款" desc={`确认向 ${modal.order.userName} 退款 ¥${(modal.order.refundAmount ?? modal.order.actualAmount).toLocaleString()}？\n退款原因：${modal.order.refundReason ?? "—"}\n${cardNote(modal.order, "refund")}\n操作不可撤销，请确认无误。`} confirmLabel="确认退款" confirmCls="bg-rose-600 hover:bg-rose-700 text-white" onClose={() => setModal({ kind: "none" })} onConfirm={() => confirmRefund(modal.order)} />}
       {modal.kind === "close_order"    && <ConfirmModal title="关闭订单" desc={`确认关闭订单 ${modal.order.orderNo}？\n关闭后订单无法恢复，用户将无法继续支付。`} confirmLabel="确认关闭" confirmCls="bg-rose-600 hover:bg-rose-700 text-white" onClose={() => setModal({ kind: "none" })} onConfirm={() => closeOrder(modal.order)} />}
     </div>
   );
@@ -292,7 +319,7 @@ function OfflineOrderModal({ members, packages, onClose, onSubmit }: {
 
 /* ─── Refund modal ───────────────────────────────── */
 
-function RefundModal({ order: o, onClose, onSubmit }: { order: Order; onClose: () => void; onSubmit: (amount: number, reason: string) => void }) {
+function RefundModal({ order: o, cardNote, onClose, onSubmit }: { order: Order; cardNote: string; onClose: () => void; onSubmit: (amount: number, reason: string) => void }) {
   const [amount, setAmount] = useState(o.actualAmount);
   const [reason, setReason] = useState("");
   const [err, setErr] = useState("");
@@ -307,6 +334,7 @@ function RefundModal({ order: o, onClose, onSubmit }: { order: Order; onClose: (
         <div className="px-4 py-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
           发起退款后订单状态将变更为「退款中」，需再次确认退款后方可完成。
         </div>
+        <p className="text-xs leading-5 text-stone-600">{cardNote}</p>
         <MF label="退款金额（¥）">
           <input autoFocus type="number" min={0.01} max={o.actualAmount} step={0.01} value={amount} onChange={(e) => setAmount(Number(e.target.value))} className={inp(err)} />
         </MF>
