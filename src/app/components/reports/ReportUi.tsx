@@ -65,11 +65,13 @@ type SeriesKpiOptions = {
   empty?: string;
   /** Extra detail after the comparison, such as 退款率. */
   note?: (figures: PeriodFigures) => string;
+  /** Marks the card 实时 when the period's figure comes from live data (such as 订单管理). */
+  live?: (figures: PeriodFigures) => boolean;
 };
 
 /** A KPI card for a sample figure: the period's value, the comparison and a trend line. */
 export function seriesKpi(series: PeriodSeries, label: string, pick: (figures: PeriodFigures) => number | null, options: SeriesKpiOptions = {}): Kpi {
-  const { format = (value) => value.toLocaleString(), change = "pct", higherIsGood = true, empty = "当前筛选下无此指标", note } = options;
+  const { format = (value) => value.toLocaleString(), change = "pct", higherIsGood = true, empty = "当前筛选下无此指标", note, live } = options;
   const now = pick(series.now);
   if (now == null) return { label, value: "—", previous: empty };
   const prev = pick(series.prev);
@@ -84,6 +86,7 @@ export function seriesKpi(series: PeriodSeries, label: string, pick: (figures: P
     previous: `${series.short} ${prev == null ? "—" : format(prev)}${extra}`,
     change: diff,
     values: series.trend.map(pick),
+    live: live?.(series.now),
   };
 }
 

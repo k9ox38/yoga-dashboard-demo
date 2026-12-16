@@ -8,7 +8,6 @@ import {
 } from "recharts";
 import { useStore } from "../store-context";
 import { localDate, recentMonthKeys } from "../lib/dates";
-import { demoOrders, demoReconRecords } from "../lib/demoCommerce";
 import { downloadCsv } from "../lib/csv";
 import {
   AT_RISK_DAYS, PERIOD_PRESETS, atRiskMembers, dataUpdatedStamp, expiringPassMembers,
@@ -19,7 +18,7 @@ import {
 import { COMPARE_MODES, monthRanges, reportWindow, weekRanges, type CompareMode } from "../lib/reportPeriods";
 import {
   ALL_COACHES, COURSE_TYPES, SAMPLE_COHORTS, SAMPLE_FUNNEL, SAMPLE_VISIT_SHARES, courseRows, createSampleModel,
-  financeMonth, reservationsInFilter, sessionsInFilter, splitByShare, type CourseType, type FinanceMonth,
+  financeMonth, ledgerStart, reservationsInFilter, sessionsInFilter, splitByShare, type CourseType, type FinanceMonth,
   type PeriodFigures, type ReportFilter,
 } from "../lib/reportSamples";
 import { SelectMenu } from "./SelectMenu";
@@ -34,7 +33,7 @@ import {
 
 type TabId = "overview" | "courses" | "members" | "revenue" | "coaches";
 
-const SAMPLE_NOTE = "会员、卡包、排课与对账提醒为演示数据；营收、出勤、满班与留存趋势为示例数值";
+const sampleNote = (ledgerFrom: string) => `会员、卡包、排课、预约、订单与对账为演示数据；${ledgerFrom} 起的销售与退款取自订单管理；更早的营收与出勤、满班、留存趋势为示例数值`;
 
 /** What the course-type and coach filters leave out on each tab, if anything. */
 function filterScope(tab: TabId, filter: ReportFilter): string[] {
@@ -51,7 +50,7 @@ function filterScope(tab: TabId, filter: ReportFilter): string[] {
 }
 
 export function Reports() {
-  const { members, packages, sessions, templates, instructors, reservations, addMemberActivity } = useStore();
+  const { members, packages, sessions, templates, instructors, reservations, orders, reconRecords, addMemberActivity } = useStore();
   const navigate = useNavigate();
   const [tab, setTab] = useState<TabId>("overview");
   const [period, setPeriod] = useState<PeriodPreset>("上月");
@@ -71,7 +70,12 @@ export function Reports() {
   const filter: ReportFilter = useMemo(() => ({ type: courseType, coach: activeCoach }), [courseType, activeCoach]);
   const filtered = filter.type !== "全部" || filter.coach !== ALL_COACHES;
 
-  const model = useMemo(() => createSampleModel({ templates, sessions, packages, today }), [templates, sessions, packages, today]);
+  const ledgerFrom = ledgerStart(today);
+  // Sales and refunds from ledgerFrom on come from 订单管理, so edits there show here straight away.
+  const model = useMemo(
+    () => createSampleModel({ templates, sessions, packages, today, orders, ledgerFrom }),
+    [templates, sessions, packages, today, orders, ledgerFrom],
+  );
 
   const data = useMemo(() => {
     const series: PeriodSeries = {
@@ -97,10 +101,11 @@ export function Reports() {
     const expiring = expiringPassMembers(members, today);
     const prepaid = prepaidBalance(members, packages, today);
     const privatePrice = packages.find((item) => item.scope === "private" && item.type === "class_pack")?.price ?? 0;
+    const fromOrders = (f: PeriodFigures) => f.salesSource === "orders";
     const renewKpi = seriesKpi(series, "续卡率", (f) => f.renewRate, { format: (value) => `${value}%`, change: "pt", empty: "本期没有到期或用完的卡包" });
 
     const overviewKpis: Kpi[] = [
-      seriesKpi(series, "现金收入", (f) => f.cash, { format: yuan }),
+      seriesKpi(series, "现金收入", (f) => f.cash, { format: yuan, live: fromOrders }),
       seriesKpi(series, "消课确认收入", (f) => f.recognised, { format: yuan }),
       seriesKpi(series, "出勤人次", (f) => f.attended),
       seriesKpi(series, "小班课满班率", (f) => f.fill, { format: (value) => `${value}%`, change: "pt", empty: "私教为 1 对 1，不计满班率" }),
@@ -118,20 +123,20 @@ export function Reports() {
     return {
       figures: series.now, months, weeks, slots: series.now.slots, active, valid, risk, lowPrivate, expiring, prepaid, privatePrice,
       overviewKpis, memberKpis, courses, type: filter.type,
-      fillAlert: lowestUpcomingFill(sessions, templates, today), recon: pendingRecon(demoReconRecords),
+      fillAlert: lowestUpcomingFill(sessions, templates, today), recon: pendingRecon(reconRecords),
       coursesReport: buildCoursesReport({
         series, courses, weeks, upcoming, type: filter.type,
         reservations: reservationsInFilter(reservations, sessions, templates, filter),
       }),
       revenueReport: buildRevenueReport({
         series, months, prepaid, prepaidMembers: prepaidByMember(members, packages, today),
-        orders: demoOrders, reconRecords: demoReconRecords, type: filter.type,
+        orders, reconRecords, type: filter.type, ledgerFrom,
       }),
       coachesReport: buildCoachesReport({ series, instructors, sessions: liveSessions, upcoming, filter, today }),
     };
     // win is rebuilt every render; its inputs are period, compareMode and today.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, filter, period, compareMode, today, members, packages, sessions, templates, instructors, reservations]);
+  }, [model, filter, period, compareMode, today, members, packages, sessions, templates, instructors, reservations, orders, reconRecords, ledgerFrom]);
 
   const tabs: Array<{ id: TabId; label: string }> = [
     { id: "overview", label: "经营总览" }, { id: "courses", label: "课程与排课" },
@@ -170,7 +175,7 @@ export function Reports() {
     downloadCsv(`数据报表-${label}-${win.current.start}-${win.current.end}.csv`, [
       ["数据报表", label, win.label, `对比 ${win.compare.label}（${rangeText(win.compare)}）`],
       ["筛选", `课程类型 ${filter.type}`, `教练 ${filter.coach}`, ...scope],
-      ["说明", SAMPLE_NOTE],
+      ["说明", sampleNote(ledgerFrom)],
       [],
       ["指标", "数值", "说明"],
       ...kpis.map((kpi) => [kpi.label, kpi.value, kpi.previous]),
@@ -186,7 +191,7 @@ export function Reports() {
           <div>
             <div className="flex items-center gap-2"><h1 className="text-2xl font-semibold">数据报表</h1><span className="rounded-full bg-stone-200 px-2.5 py-1 text-[11px] font-medium text-stone-600">示例数据</span></div>
             <p className="mt-1.5 text-sm text-stone-600">{win.label} · 对比 {win.compare.label}（{rangeText(win.compare)}）· 数据更新于 {dataUpdatedStamp(now)}</p>
-            <p className="mt-1 text-xs text-stone-500">会员名单、卡包状态、排课、预约与对账提醒取自演示数据（标「实时」）；营收、出勤、满班与留存趋势为示例数值，不与订单页对账。</p>
+            <p className="mt-1 text-xs text-stone-500">会员、卡包、排课、预约与订单取自演示数据（标「实时」）；{Number(ledgerFrom.slice(5, 7))} 月 {Number(ledgerFrom.slice(8, 10))} 日起的销售与退款与订单管理一致，更早的营收和出勤、满班、留存趋势为示例数值。</p>
           </div>
           <div className="flex gap-2">
             <button onClick={() => setSubscribed((value) => !value)} aria-pressed={subscribed} className={buttonClass}>{subscribed ? <Check className="size-4 text-emerald-700" /> : <Mail className="size-4" />}{subscribed ? "已订阅月报" : "订阅月报"}</button>
@@ -300,12 +305,13 @@ function MembersTab({ data, reminded, onRemind, onNavigate }: { data: ReportData
 }
 
 function RevenueComposition({ data }: { data: ReportData }) {
-  const { sales, gross, orders, refund } = data.figures;
+  const { sales, gross, orders, refund, channels, salesSource } = data.figures;
+  const source = salesSource === "orders" ? "取自订单管理" : salesSource === "mixed" ? "订单管理 + 示例" : "示例";
   const group = sales.filter((item) => item.type === "group").reduce((sum, item) => sum + item.amount, 0);
   const privateAmount = gross - group;
   const groupShare = gross ? Math.round((group / gross) * 100) : 0;
   const max = Math.max(1, ...sales.map((item) => item.amount));
-  return <Card title="收入构成" subtitle={`本期按产品 · 已支付订单（示例）· 共 ${orders} 单，退款 ${yuan(refund)}`}>{gross ? <><div className="flex h-3 gap-0.5 overflow-hidden rounded-full bg-stone-100">{group > 0 && <div className="bg-emerald-700" style={{ width: `${groupShare}%` }} />}{privateAmount > 0 && <div className="flex-1 bg-amber-600" />}</div><div className="mt-2 flex justify-between text-xs text-stone-600"><span>小班课 {yuan(group)} · {groupShare}%</span><span>私教 {yuan(privateAmount)} · {100 - groupShare}%</span></div></> : <div className="rounded-lg bg-stone-50 py-6 text-center text-sm text-stone-500">本期当前筛选下暂无已支付订单</div>}<div className="mt-5 space-y-4">{sales.map((item) => <div key={item.name}><div className="mb-1.5 flex justify-between gap-3 text-xs"><span className="truncate text-stone-700">{item.name}</span><span className="shrink-0 tabular-nums text-stone-600">{yuan(item.amount)} · {item.orders} 单</span></div><div className="h-1.5 rounded-full bg-stone-100"><div className={`h-full rounded-full ${item.type === "group" ? "bg-emerald-700" : "bg-amber-600"}`} style={{ width: `${(item.amount / max) * 100}%` }} /></div></div>)}</div><div className="mt-5 border-t border-stone-100 pt-4 text-xs text-stone-600">支付渠道：微信支付 83% · 现金 8% · 银行卡 9%</div><div className="mt-4 rounded-lg bg-stone-100 p-3 text-xs leading-5 text-stone-600"><b className="text-stone-900">预收余额（未消课）{yuan(data.prepaid.total)}</b> — 私教剩余 {data.prepaid.privateSessions} 节 · 有效小班卡 {data.prepaid.activePasses} 张<span className="ml-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-700">实时</span></div></Card>;
+  return <Card title="收入构成" subtitle={`本期按产品 · 已支付订单（${source}）· 共 ${orders} 单，退款 ${yuan(refund)}`}>{gross ? <><div className="flex h-3 gap-0.5 overflow-hidden rounded-full bg-stone-100">{group > 0 && <div className="bg-emerald-700" style={{ width: `${groupShare}%` }} />}{privateAmount > 0 && <div className="flex-1 bg-amber-600" />}</div><div className="mt-2 flex justify-between text-xs text-stone-600"><span>小班课 {yuan(group)} · {groupShare}%</span><span>私教 {yuan(privateAmount)} · {100 - groupShare}%</span></div></> : <div className="rounded-lg bg-stone-50 py-6 text-center text-sm text-stone-500">本期当前筛选下暂无已支付订单</div>}<div className="mt-5 space-y-4">{sales.map((item) => <div key={item.name}><div className="mb-1.5 flex justify-between gap-3 text-xs"><span className="truncate text-stone-700">{item.name}</span><span className="shrink-0 tabular-nums text-stone-600">{yuan(item.amount)} · {item.orders} 单</span></div><div className="h-1.5 rounded-full bg-stone-100"><div className={`h-full rounded-full ${item.type === "group" ? "bg-emerald-700" : "bg-amber-600"}`} style={{ width: `${(item.amount / max) * 100}%` }} /></div></div>)}</div>{channels.length > 0 && <div className="mt-5 border-t border-stone-100 pt-4 text-xs text-stone-600">支付渠道：{channels.map((row) => `${row.channel} ${row.share}%`).join(" · ")}</div>}<div className="mt-4 rounded-lg bg-stone-100 p-3 text-xs leading-5 text-stone-600"><b className="text-stone-900">预收余额（未消课）{yuan(data.prepaid.total)}</b> — 私教剩余 {data.prepaid.privateSessions} 节 · 有效小班卡 {data.prepaid.activePasses} 张<span className="ml-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-700">实时</span></div></Card>;
 }
 
 const OVERVIEW_METRICS: Array<[string, string]> = [

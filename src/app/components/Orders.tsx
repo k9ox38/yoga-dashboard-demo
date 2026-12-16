@@ -2,26 +2,14 @@ import { useEffect, useState, useMemo } from "react";
 import { Search, RefreshCw, Plus, X, ChevronRight, AlertCircle, CheckCircle2, Clock } from "lucide-react";
 import { useStore } from "../store-context";
 import { localDateTime } from "../lib/dates";
-import { demoOrders, type DemoOrder } from "../lib/demoCommerce";
+import type { DemoOrder, OrderStatus, PayChannel } from "../lib/demoCommerce";
 import { DateRangePicker } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
 
 /* ─── Types ──────────────────────────────────────── */
 
-type OrderStatus = "待支付" | "已支付" | "退款中" | "已退款" | "支付失败" | "已关闭";
-type PayChannel  = "微信支付" | "现金" | "银行卡" | "其他";
-
-interface Order {
-  id: string; orderNo: string;
-  userName: string; userPhone: string;
-  packageName: string; packageCode: string;
-  payChannel: PayChannel;
-  totalAmount: number; pointsDeduction: number; actualAmount: number; pointsEarned: number;
-  status: OrderStatus;
-  transactionNo?: string;
-  createdAt: string; paidAt?: string; refundedAt?: string;
-  refundReason?: string; refundAmount?: number; remark?: string;
-}
+/** Orders live in the shared store, so the reports and 对账管理 see every change made here. */
+type Order = DemoOrder;
 
 type ModalState =
   | { kind: "none" }
@@ -30,34 +18,6 @@ type ModalState =
   | { kind: "refund";         order: Order }
   | { kind: "confirm_refund"; order: Order }
   | { kind: "close_order";    order: Order };
-
-/* ─── Seed data from shared store members/packages ─ */
-
-function toOrder(demo: DemoOrder): Order {
-  return {
-    id: demo.id,
-    orderNo: demo.orderNo,
-    userName: demo.userName,
-    userPhone: demo.userPhone,
-    packageName: demo.packageName,
-    packageCode: demo.packageCode,
-    payChannel: demo.payChannel,
-    totalAmount: demo.totalAmount,
-    pointsDeduction: demo.pointsDeduction,
-    actualAmount: demo.actualAmount,
-    pointsEarned: demo.pointsEarned,
-    status: demo.status,
-    transactionNo: demo.transactionNo,
-    createdAt: demo.createdAt,
-    paidAt: demo.paidAt,
-    refundedAt: demo.refundedAt,
-    refundReason: demo.refundReason,
-    refundAmount: demo.refundAmount,
-    remark: demo.remark,
-  };
-}
-
-const INIT_ORDERS: Order[] = demoOrders.map(toOrder);
 
 /* ─── Style maps ─────────────────────────────────── */
 
@@ -73,10 +33,9 @@ const statusBadge: Record<OrderStatus, string> = {
 /* ─── Main component ─────────────────────────────── */
 
 export function Orders() {
-  const { members, packages } = useStore();
-  const memberOptions = members.map((member) => ({ name: member.name, phone: member.phone }));
-  const packageOptions = packages.filter((item) => item.status === "上架中").map((item) => ({ code: item.code, name: item.name, price: item.price }));
-  const [orders, setOrders]     = useState<Order[]>(INIT_ORDERS);
+  const { members, packages, orders, addOrder, updateOrder, resetOrders } = useStore();
+  const memberOptions = members.map((member) => ({ id: member.id, name: member.name, phone: member.phone }));
+  const packageOptions = packages.filter((item) => item.status === "上架中").map((item) => ({ id: item.id, code: item.code, name: item.name, price: item.price }));
   const [modal, setModal]       = useState<ModalState>({ kind: "none" });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch]     = useState("");
@@ -103,8 +62,7 @@ export function Orders() {
   const selectedOrder = orders.find((order) => order.id === selectedId) ?? null;
 
   /* ── Mutations ── */
-  const update = (id: string, patch: Partial<Order>) =>
-    setOrders(prev => prev.map(o => o.id === id ? { ...o, ...patch } : o));
+  const update = (id: string, patch: Partial<Order>) => updateOrder(id, patch);
 
   const confirmPay = (o: Order) => {
     update(o.id, { status: "已支付", paidAt: localDateTime(), transactionNo: `OFFLINE-${Date.now()}` });
@@ -128,6 +86,8 @@ export function Orders() {
     const member = memberOptions.find(m => m.name === draft.userName);
     const newOrder: Order = {
       id: `o_${Date.now()}`,
+      memberId:       member?.id        ?? "",
+      packageId:      pkg?.id           ?? "",
       orderNo: `ORD-OFFLINE-${Date.now().toString().slice(-6)}`,
       userName:       draft.userName    ?? "",
       userPhone:      member?.phone     ?? "—",
@@ -144,7 +104,7 @@ export function Orders() {
       paidAt:         now,
       remark:         draft.remark,
     };
-    setOrders(prev => [newOrder, ...prev]);
+    addOrder(newOrder);
     setModal({ kind: "none" });
   };
 
@@ -181,7 +141,7 @@ export function Orders() {
         <button onClick={() => setModal({ kind: "offline" })} className="h-9 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-700 flex items-center gap-1.5">
           <Plus className="w-3.5 h-3.5" /> 线下录入
         </button>
-        <button onClick={() => setOrders(INIT_ORDERS)} className="h-9 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-600 flex items-center gap-1.5">
+        <button onClick={resetOrders} className="h-9 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-600 flex items-center gap-1.5">
           <RefreshCw className="w-3.5 h-3.5" /> 刷新
         </button>
       </div>

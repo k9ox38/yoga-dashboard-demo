@@ -19,8 +19,9 @@ import {
   type PackageProduct,
   type Reservation,
 } from "./components/data";
-import { addDays, localDate } from "./lib/dates";
+import { addDays, localDate, localDateTime } from "./lib/dates";
 import { computeMonthlyStatus, isMonthlyBookable } from "./lib/cardStatus";
+import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoReconRecord, type PayChannel } from "./lib/demoCommerce";
 
 type ModalState =
   | { kind: "none" }
@@ -41,6 +42,9 @@ export type Store = {
   members: Member[];
   reservations: Reservation[];
   packages: PackageProduct[];
+  /** The order ledger shared by 订单管理, 对账管理, 概览 and 数据报表. */
+  orders: DemoOrder[];
+  reconRecords: DemoReconRecord[];
   sessionCounts: Record<string, number>;
   modal: ModalState;
   openCreateClass: () => void;
@@ -70,7 +74,15 @@ export type Store = {
   addReservation: (reservation: Reservation) => void;
   updateReservationStatus: (id: string, status: Reservation["status"]) => void;
   canBook: (member: Member, session: ClassSession) => BookingEligibility;
+  addOrder: (order: DemoOrder) => void;
+  updateOrder: (id: string, changes: Partial<DemoOrder>) => void;
+  resetOrders: () => void;
+  updateReconRecords: (update: (records: DemoReconRecord[]) => DemoReconRecord[]) => void;
+  resetReconRecords: () => void;
 };
+
+/** Payment options on 办理购卡, as order channels. */
+const PAYMENT_CHANNELS: Record<string, PayChannel> = { 微信: "微信支付", 线下现金: "现金" };
 
 const createActivity = (activity: Omit<MemberActivity, "id" | "time">): MemberActivity => ({
   ...activity,
@@ -90,6 +102,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [members, setMembers] = useState<Member[]>(seedMembers);
   const [packages, setPackages] = useState<PackageProduct[]>(seedPackages);
   const [reservations, setReservations] = useState<Reservation[]>(seedReservations);
+  const [orders, setOrders] = useState<DemoOrder[]>(demoOrders);
+  const [reconRecords, setReconRecords] = useState<DemoReconRecord[]>(demoReconRecords);
   const [modal, setModal] = useState<ModalState>({ kind: "none" });
 
   const sessionCounts = useMemo(() => {
@@ -116,6 +130,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     members,
     packages,
     reservations,
+    orders,
+    reconRecords,
+    addOrder: (order) => setOrders((prev) => [order, ...prev]),
+    updateOrder: (id, changes) => setOrders((prev) => prev.map((order) => order.id === id ? { ...order, ...changes } : order)),
+    resetOrders: () => setOrders(demoOrders),
+    updateReconRecords: (update) => setReconRecords(update),
+    resetReconRecords: () => setReconRecords(demoReconRecords),
     canBook,
     sessionCounts,
     modal,
@@ -181,6 +202,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const product = packages.find((item) => item.id === packageId);
       if (!product || product.status !== "上架中") return;
       const today = localDate();
+      const buyer = members.find((member) => member.id === memberId);
+      if (buyer) {
+        // A purchase is an order: it shows in 订单管理 and in the revenue reports.
+        const paidAt = localDateTime();
+        const channel = PAYMENT_CHANNELS[payment] ?? "其他";
+        setOrders((prev) => [{
+          id: `o_${crypto.randomUUID().slice(0, 8)}`,
+          orderNo: nextOrderNo(prev, today),
+          memberId,
+          userName: buyer.name,
+          userPhone: buyer.phone,
+          packageId: product.id,
+          packageName: product.name,
+          packageCode: product.code,
+          payChannel: channel,
+          totalAmount: product.price,
+          pointsDeduction: 0,
+          actualAmount: product.price,
+          pointsEarned: Math.floor(product.price * 10),
+          status: "已支付",
+          transactionNo: `MEMBER-${Date.now()}`,
+          createdAt: paidAt,
+          paidAt,
+          remark: `会员页办理购卡 · ${payment}`,
+        }, ...prev]);
+      }
       setMembers((prev) => prev.map((member) => {
         if (member.id !== memberId) return member;
         const isPass = product.type === "pass";

@@ -6,7 +6,7 @@ import { useStore } from "../store-context";
 import { localDate } from "../lib/dates";
 import { difficultyLabel } from "../lib/difficulty";
 import { computeMonthlyStatus } from "../lib/cardStatus";
-import { buildMonthlyRevenue, currentMonthPaidRevenue, demoOrders } from "../lib/demoCommerce";
+import { buildMonthlyRevenue, currentMonthPaidRevenue } from "../lib/demoCommerce";
 import { AT_RISK_DAYS, atRiskMembers, recentlyActiveMembers } from "../lib/reportMetrics";
 
 
@@ -33,7 +33,7 @@ function StatCard({ label, value, delta, up = true, icon: Icon, accent, period =
 }
 
 export function Dashboard() {
-  const { sessions, templates, members, reservations, packages } = useStore();
+  const { sessions, templates, members, reservations, packages, orders } = useStore();
   const navigate = useNavigate();
   const tplById = (id: string) => templates.find((t) => t.id === id);
   const todayKey = localDate();
@@ -48,8 +48,8 @@ export function Dashboard() {
   });
   const recentlyActive = recentlyActiveMembers(members, todayKey);
   const atRisk = atRiskMembers(members, packages, todayKey);
-  const monthlyRevenue = buildMonthlyRevenue(demoOrders);
-  const monthRevenue = currentMonthPaidRevenue(demoOrders);
+  const monthlyRevenue = buildMonthlyRevenue(orders);
+  const monthRevenue = currentMonthPaidRevenue(orders);
   const expiringMembers = members.flatMap((member) => {
     const items: Array<{ name: string; type: string; category: "小班课" | "私教"; expires: string; days: number; remaining?: number }> = [];
     if (member.expiry) {

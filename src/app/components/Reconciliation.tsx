@@ -1,6 +1,7 @@
 import { useState, useMemo } from "react";
+import { useStore } from "../store-context";
 import { RefreshCw, Upload, Zap, X, Eraser, Eye, Link2, FileText } from "lucide-react";
-import { demoReconRecords, ordersRefFromDemo, type DemoReconRecord } from "../lib/demoCommerce";
+import { ordersRefFromDemo, type DemoReconRecord } from "../lib/demoCommerce";
 import { localDateTime } from "../lib/dates";
 import { DateRangePicker } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
@@ -10,40 +11,14 @@ import { SelectMenu } from "./SelectMenu";
 type Channel     = "微信支付" | "银行" | "现金" | "其他";
 type MatchStatus = "已匹配" | "未匹配" | "金额不符";
 
-interface ReconRecord {
-  id: string;
-  channel: Channel;
-  channelTradeNo: string;
-  amount: number;
-  currency: "CNY";
-  tradeTime: string;
-  matchStatus: MatchStatus;
-  matchedOrderNo?: string;
-  matchedAmount?: number;
-  rawData: string;
-}
+/** Records live in the shared store, so 数据报表 counts what is still to reconcile. */
+type ReconRecord = DemoReconRecord;
 
 type ModalState =
   | { kind: "none" }
   | { kind: "import" }
   | { kind: "detail";        record: ReconRecord }
   | { kind: "manual_match";  record: ReconRecord };
-
-/* ─── Seed data ──────────────────────────────────── */
-
-const SEED: ReconRecord[] = demoReconRecords.map((record: DemoReconRecord): ReconRecord => ({
-  id: record.id,
-  channel: record.channel,
-  channelTradeNo: record.channelTradeNo,
-  amount: record.amount,
-  currency: record.currency,
-  tradeTime: record.tradeTime,
-  matchStatus: record.matchStatus,
-  matchedOrderNo: record.matchedOrderNo,
-  matchedAmount: record.matchedAmount,
-  rawData: record.rawData,
-}));
-
 
 /* ─── Style maps ─────────────────────────────────── */
 
@@ -72,14 +47,13 @@ const channelBadge: Record<Channel, string> = {
   "其他":     "bg-stone-100 text-stone-500",
 };
 
-/* ─── Matchable orders reference ─────────────────── */
-
-const ORDERS_REF = ordersRefFromDemo();
-
 /* ─── Main component ─────────────────────────────── */
 
 export function Reconciliation() {
-  const [records, setRecords] = useState<ReconRecord[]>(SEED);
+  const { orders, reconRecords: records, updateReconRecords, resetReconRecords } = useStore();
+  // Orders that can be matched, from the same ledger as 订单管理.
+  const ORDERS_REF = useMemo(() => ordersRefFromDemo(orders), [orders]);
+  const setRecords = updateReconRecords;
   const [modal, setModal]     = useState<ModalState>({ kind: "none" });
   const [fChannel, setFChannel] = useState<"" | Channel>("");
   const [fStatus,  setFStatus]  = useState<"" | MatchStatus>("");
@@ -117,7 +91,7 @@ export function Reconciliation() {
       count++;
       return { ...r, matchStatus: "已匹配" as MatchStatus, matchedOrderNo: order.no, matchedAmount: order.amount };
     });
-    setRecords(next);
+    setRecords(() => next);
     setAutoMsg(count > 0 ? `自动匹配完成，共匹配 ${count} 条记录` : "未找到可自动匹配的记录");
     setTimeout(() => setAutoMsg(""), 3500);
   };
@@ -190,7 +164,7 @@ export function Reconciliation() {
           className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm flex items-center gap-1.5">
           <Upload className="w-3.5 h-3.5" /> 导入对账单
         </button>
-        <button onClick={() => setRecords(SEED)}
+        <button onClick={resetReconRecords}
           className="h-9 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-500 flex items-center gap-1.5">
           <RefreshCw className="w-3.5 h-3.5" />
         </button>
@@ -268,7 +242,7 @@ export function Reconciliation() {
       {/* Modals */}
       {modal.kind === "import"       && <ImportModal onClose={() => setModal({ kind: "none" })} onSubmit={doImport} />}
       {modal.kind === "detail"       && <DetailModal record={modal.record} onClose={() => setModal({ kind: "none" })} onMatchClick={() => setModal({ kind: "manual_match", record: modal.record })} />}
-      {modal.kind === "manual_match" && <ManualMatchModal record={modal.record} onClose={() => setModal({ kind: "none" })} onSubmit={(no) => doManualMatch(modal.record, no)} />}
+      {modal.kind === "manual_match" && <ManualMatchModal record={modal.record} orders={ORDERS_REF} onClose={() => setModal({ kind: "none" })} onSubmit={(no) => doManualMatch(modal.record, no)} />}
     </div>
   );
 }
@@ -389,8 +363,8 @@ function DetailModal({ record: r, onClose, onMatchClick }: {
 
 /* ─── Manual match modal ─────────────────────────── */
 
-function ManualMatchModal({ record: r, onClose, onSubmit }: {
-  record: ReconRecord; onClose: () => void; onSubmit: (orderNo: string) => void;
+function ManualMatchModal({ record: r, orders: ORDERS_REF, onClose, onSubmit }: {
+  record: ReconRecord; orders: Array<{ no: string; amount: number }>; onClose: () => void; onSubmit: (orderNo: string) => void;
 }) {
   const [orderNo, setOrderNo] = useState(r.matchedOrderNo ?? "");
   const [err, setErr] = useState("");

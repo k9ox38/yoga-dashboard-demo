@@ -1,5 +1,6 @@
-import { addDaysFromToday, localDate, recentMonthKeys, shiftLocalDateTime } from "./dates";
-import { members, packageProducts } from "../components/data";
+import { addDays, addDaysFromToday, localDate, recentMonthKeys, shiftLocalDateTime } from "./dates";
+import { members, packageProducts, type Member, type PackageProduct } from "../components/data";
+import { SAMPLE_CHANNEL_SHARES, SAMPLE_REFUND_PACKAGE, ledgerStart, planMonth, stableRandom } from "./reportSamples";
 
 export type OrderStatus = "待支付" | "已支付" | "退款中" | "已退款" | "支付失败" | "已关闭";
 export type PayChannel = "微信支付" | "现金" | "银行卡" | "其他";
@@ -92,7 +93,8 @@ const ORDER_SPECS: OrderSpec[] = [
   { id: "o11", seq: "0006", memberId: "M000128", packageId: "p1", payChannel: "微信支付", status: "已关闭", dayOffset: -40, time: "14:30:00", remark: "用户超时未支付，自动关闭（演示数据）" },
 ];
 
-export function buildDemoOrders(today: Date = new Date()): DemoOrder[] {
+/** The hand-written orders: one of each status, referenced by the reconciliation records. */
+function specialOrders(today: Date): DemoOrder[] {
   return ORDER_SPECS.map((spec) => {
     const member = findMember(spec.memberId);
     const product = findPackage(spec.packageId);
@@ -130,7 +132,135 @@ export function buildDemoOrders(today: Date = new Date()): DemoOrder[] {
   });
 }
 
+const SOLD_STATUSES: OrderStatus[] = ["已支付", "退款中", "已退款"];
+const REFUND_REASONS = ["行程变动无法上课，协商全额退款", "办卡后未开卡，申请退款", "身体原因暂停练习，申请退款"];
+const pad = (value: number, size = 2) => String(value).padStart(size, "0");
+
+/** Who plausibly bought a package: private packs go to members with private sessions, passes to pass holders. */
+function buyersOf(product: PackageProduct): Member[] {
+  const fit = members.filter((member) => product.scope === "private" ? member.privateRemaining > 0
+    : product.type === "pass" ? member.monthlyPackageId === product.id
+    : true);
+  return fit.length ? fit : members;
+}
+
+function channelFor(key: string): PayChannel {
+  let roll = stableRandom(`${key}|channel`);
+  for (const item of SAMPLE_CHANNEL_SHARES) {
+    if (roll < item.share) return item.channel;
+    roll -= item.share;
+  }
+  return SAMPLE_CHANNEL_SHARES[0].channel;
+}
+
+/**
+ * Routine orders from the start of the order ledger to yesterday, generated from the same
+ * monthly plan as the report's sample history, so sales do not jump where the ledger starts.
+ * Each hand-written order takes the place of a planned sale of the same package in the same
+ * month (and a hand-written refund the place of a planned refund), so monthly totals keep to the plan.
+ */
+function routineOrders(specials: DemoOrder[], today: Date): DemoOrder[] {
+  const todayKey = localDate(today);
+  const from = ledgerStart(todayKey);
+  const sales: Array<{ day: string; packageId: string; key: string }> = [];
+  const refunds: Array<{ day: string; key: string }> = [];
+  for (let month = from.slice(0, 7); month <= todayKey.slice(0, 7); month = addDays(`${month}-28`, 7).slice(0, 7)) {
+    const plan = planMonth(month, todayKey);
+    for (const [packageId, days] of Object.entries(plan.orders)) {
+      days.forEach((dayOfMonth, index) => sales.push({ day: `${month}-${pad(dayOfMonth)}`, packageId, key: `${month}|${packageId}|${index}` }));
+    }
+    plan.refunds.forEach((dayOfMonth, index) => refunds.push({ day: `${month}-${pad(dayOfMonth)}`, key: `${month}|refund|${index}` }));
+  }
+  const inLedger = (day: string) => day >= from && day < todayKey;
+  const takeSale = (packageId: string, day: string) => {
+    const index = sales.findIndex((sale) => sale.packageId === packageId && sale.day.slice(0, 7) === day.slice(0, 7));
+    if (index >= 0) sales.splice(index, 1);
+  };
+  const takeRefund = (day: string) => {
+    const index = refunds.findIndex((item) => item.day.slice(0, 7) === day.slice(0, 7));
+    if (index >= 0) refunds.splice(index, 1);
+  };
+  for (const order of specials) {
+    if (SOLD_STATUSES.includes(order.status)) takeSale(order.packageId, (order.paidAt ?? order.createdAt).slice(0, 10));
+    if (order.status === "已退款" && order.refundedAt) takeRefund(order.refundedAt.slice(0, 10));
+  }
+
+  const perDay: Record<string, number> = {};
+  const orderNo = (day: string) => {
+    perDay[day] = (perDay[day] ?? 0) + 1;
+    return `ORD-${day.replace(/-/g, "")}-${pad(100 + perDay[day], 4)}`;
+  };
+  const clock = (key: string, from = 8, hours = 13) => {
+    const minutes = Math.floor(stableRandom(key) * hours * 60);
+    return `${pad(from + Math.floor(minutes / 60))}:${pad(minutes % 60)}:${pad(Math.floor(stableRandom(`${key}|s`) * 60))}`;
+  };
+  const order = (id: string, day: string, product: PackageProduct, key: string): DemoOrder => {
+    const buyers = buyersOf(product);
+    const member = buyers[Math.floor(stableRandom(`${key}|member`) * buyers.length)];
+    const channel = channelFor(key);
+    const pointsDeduction = stableRandom(`${key}|points`) < 0.2 ? 50 : 0;
+    const actualAmount = product.price - pointsDeduction;
+    const time = clock(`${key}|time`);
+    const serial = Math.floor(stableRandom(`${key}|serial`) * 1e8);
+    return {
+      id,
+      orderNo: orderNo(day),
+      memberId: member.id,
+      userName: member.name,
+      userPhone: member.phone,
+      packageId: product.id,
+      packageName: product.name,
+      packageCode: product.code,
+      payChannel: channel,
+      totalAmount: product.price,
+      pointsDeduction,
+      actualAmount,
+      pointsEarned: Math.floor(actualAmount * 10),
+      status: "已支付",
+      transactionNo: channel === "微信支付" ? `42000022${pad(serial, 8)}` : channel === "现金" ? `CASH-${day.replace(/-/g, "")}-${pad(perDay[day], 2)}` : `BANK-${pad(serial, 8)}`,
+      createdAt: `${day} ${time}`,
+      paidAt: `${day} ${time}`,
+    };
+  };
+
+  const out: DemoOrder[] = [];
+  // Each planned refund is a 月卡 bought a few days before and refunded on the day.
+  const refundProduct = packageProducts.find((item) => item.id === SAMPLE_REFUND_PACKAGE);
+  for (const item of refunds.filter((entry) => inLedger(entry.day))) {
+    if (!refundProduct) break;
+    const bought = addDays(item.day, -(2 + Math.floor(stableRandom(`${item.key}|lag`) * 7)));
+    if (inLedger(bought)) takeSale(refundProduct.id, bought);
+    const sold = order(`g${pad(out.length + 1, 3)}`, bought, refundProduct, item.key);
+    out.push({
+      ...sold,
+      status: "已退款",
+      pointsEarned: 0,
+      refundedAt: `${item.day} ${clock(`${item.key}|refund`, 10, 8)}`,
+      refundAmount: sold.actualAmount,
+      refundReason: REFUND_REASONS[Math.floor(stableRandom(`${item.key}|reason`) * REFUND_REASONS.length)],
+    });
+  }
+  for (const sale of sales.filter((entry) => inLedger(entry.day))) {
+    const product = packageProducts.find((item) => item.id === sale.packageId);
+    if (product) out.push(order(`g${pad(out.length + 1, 3)}`, sale.day, product, sale.key));
+  }
+  return out;
+}
+
+/** The seeded order ledger, newest first: the hand-written orders plus routine orders since ledgerStart. */
+export function buildDemoOrders(today: Date = new Date()): DemoOrder[] {
+  const specials = specialOrders(today);
+  return [...specials, ...routineOrders(specials, today)].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
 export const demoOrders = buildDemoOrders();
+
+/** Next order number for `day` (YYYY-MM-DD) that is not already taken. */
+export function nextOrderNo(orders: DemoOrder[], day: string): string {
+  const prefix = `ORD-${day.replace(/-/g, "")}-`;
+  const taken = orders.filter((item) => item.orderNo.startsWith(prefix)).map((item) => Number(item.orderNo.slice(prefix.length)) || 0);
+  return `${prefix}${pad(Math.max(200, ...taken) + 1, 4)}`;
+}
 
 type ReconSpec = {
   id: string;

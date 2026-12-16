@@ -1,6 +1,6 @@
 import type { ClassSession, ClassTemplate, Instructor, PackageProduct } from "../components/data";
-import { addDays, parseLocalDate } from "./dates";
-import type { PayChannel } from "./demoCommerce";
+import { addDays, localDate, parseLocalDate } from "./dates";
+import type { DemoOrder, PayChannel } from "./demoCommerce";
 import type { UpcomingSession } from "./reportMetrics";
 import type { DayRange } from "./reportPeriods";
 
@@ -11,6 +11,11 @@ import type { DayRange } from "./reportPeriods";
  *  - each recurring slot in SAMPLE_SLOTS holds a class on its weekdays. Its headcount comes from
  *    the slot's usual fill, the studio's growth and season, and a little noise;
  *  - private sessions, orders, refunds and renewals happen at a steady rate a day.
+ *
+ * Sales and refunds from the 1st of the month two months back (ledgerStart) come from the
+ * orders in 订单管理 instead, so the reports change when an order is added, paid or refunded.
+ * The seeded orders for those months are generated from the same model (lib/demoCommerce),
+ * so there is no step where the order data starts.
  *
  * Each day is worked out once and always gives the same figures, and a period is the sum of its
  * days. So any two periods compare fairly, a quarter is the sum of its months, and every table
@@ -35,7 +40,6 @@ export const SAMPLE_PRIVATE_BY_COACH: Record<string, number> = { 吴安雅: 15, 
 const SALES_PER_MONTH: Record<string, number> = { p6: 2.7, p4: 6, p5: 2, p3: 1, p2: 1 };
 /** Refunds per 30 days; each one refunds a 月卡. */
 const REFUNDS_PER_MONTH = 1;
-const REFUND_PACKAGE = "p4";
 /** Group-class revenue recognised per 30 days: passes by the day, class packs by the class. */
 const GROUP_RECOGNISED_PER_MONTH = 6580;
 const CANCEL_RATE = 0.085;
@@ -113,6 +117,47 @@ export function activity(day: string, today: string): number {
   return (SEASON[monthIndex(day) % 12] / SEASON[last % 12]) / (1 + MONTHLY_GROWTH * monthsBack);
 }
 
+/** A fixed value in [0, 1) for a key, for seeded records (such as demo orders) that follow the model. */
+export const stableRandom = rand;
+
+/** First day of the order ledger: the 1st of the month two months back (1 October on 16 December). */
+export function ledgerStart(today: string): string {
+  const [year, month] = today.split("-").map(Number);
+  return localDate(new Date(year, month - 3, 1, 12));
+}
+
+/** A month's rare events (orders, refunds, private no-shows and cancellations), as the days of the month they fall on. */
+export type MonthPlan = { orders: Record<string, number[]>; refunds: number[]; privateAbsent: Record<string, number[]>; privateCancelled: Record<string, number[]> };
+
+/**
+ * Rare events are counted for the whole month first and then placed on its days, so monthly
+ * figures stay steady (a small studio sells a handful of high-priced packages a month, and
+ * a private client misses a session about once a month) while weeks still vary.
+ */
+export function planMonth(month: string, today: string): MonthPlan {
+  const first = `${month}-01`;
+  const start = parseLocalDate(first);
+  const length = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+  const act = activity(first, today);
+  const place = (count: number, key: string) => Array.from({ length: count }, (_, index) => 1 + Math.floor(rand(`${key}|${index}`) * length));
+  const privateEvents = (rate: number, tag: string) => Object.fromEntries(Object.entries(SAMPLE_PRIVATE_BY_COACH).map(([coach, perMonth]) => {
+    const expected = (perMonth / 30) * length * act;
+    return [coach, place(whole((expected * rate) / (1 - rate), `${month}|${coach}|${tag}`), `${month}|${coach}|${tag}|day`)];
+  }));
+  return {
+    orders: Object.fromEntries(Object.entries(SALES_PER_MONTH).map(([packageId, perMonth]) => {
+      const count = whole((perMonth / 30) * length * act * (1 + 0.15 * wobble(`${month}|${packageId}`)), `${month}|${packageId}|n`);
+      return [packageId, place(count, `${month}|${packageId}|day`)];
+    })),
+    refunds: place(whole((REFUNDS_PER_MONTH / 30) * length * act * (1 + 0.6 * wobble(`${month}|refund`)), `${month}|refund|n`), `${month}|refund|day`),
+    privateAbsent: privateEvents(PRIVATE_NO_SHOW, "pn"),
+    privateCancelled: privateEvents(PRIVATE_CANCEL, "pc"),
+  };
+}
+
+/** The package refunded by sample refunds (a 月卡). */
+export const SAMPLE_REFUND_PACKAGE = "p4";
+
 /* ─── Types ───────────────────────────────────────── */
 
 export type CourseType = "全部" | "小班课" | "私教";
@@ -146,7 +191,15 @@ export function reservationsInFilter<T extends { sessionId: string; className: s
   });
 }
 
-export type SampleContext = { templates: ClassTemplate[]; sessions: ClassSession[]; packages: PackageProduct[]; today: string };
+export type SampleContext = {
+  templates: ClassTemplate[];
+  sessions: ClassSession[];
+  packages: PackageProduct[];
+  today: string;
+  /** The order ledger (订单管理). Sales and refunds from `ledgerFrom` on come from these orders. */
+  orders?: DemoOrder[];
+  ledgerFrom?: string;
+};
 
 export type SlotRow = {
   time: string;
@@ -169,6 +222,7 @@ export type SlotRow = {
   fill: number | null;
 };
 
+/** `amount` is what was paid: list price less any points deduction. */
 export type SalesRow = { packageId: string; name: string; price: number; amount: number; orders: number; type: "group" | "private" };
 export type PrivateFigures = { sessions: number; absent: number; cancelled: number };
 export type RenewalRow = { name: string; type: "group" | "private"; due: number; renewed: number };
@@ -199,13 +253,17 @@ export type PeriodFigures = {
   /** Paid orders by package; the course-type filter applies, the coach filter does not. */
   sales: SalesRow[];
   orders: number;
-  /** Sales at list price, before refunds. */
+  /** Amount paid on orders, before refunds. */
   gross: number;
   refund: number;
   /** 现金收入 = gross − refunds. */
   cash: number;
   /** 消课确认收入. */
   recognised: number;
+  /** Sales by payment channel; adds up to `gross` and `orders`. */
+  channels: ChannelRow[];
+  /** Where sales and refunds come from: all from orders, partly, or all from the sample model. */
+  salesSource: "orders" | "mixed" | "sample";
   renewals: RenewalRow[];
   /** Renewed ÷ due, in %; null when nothing was due. */
   renewRate: number | null;
@@ -216,14 +274,16 @@ type DayRecord = {
   weekday: number;
   classes: ClassDay[];
   privateSessions: Array<PrivateFigures & { coach: string }>;
+  /** Sample orders by package (days before the ledger). */
   orders: Record<string, number>;
+  /** Sample refunds (days before the ledger). */
   refunds: number;
   recognisedGroup: number;
   renewals: Array<{ due: number; renewed: number }>;
 };
 
-/** A month's rare events (orders, refunds, private no-shows and cancellations), as the days of the month they fall on. */
-type MonthPlan = { orders: Record<string, number[]>; refunds: number[]; privateAbsent: Record<string, number[]>; privateCancelled: Record<string, number[]> };
+/** A sale or refund taken from the order ledger. */
+type LedgerEvent = { packageId: string; name: string; amount: number; channel: PayChannel };
 
 type SlotMeta = { index: number; time: string; classId: string; className: string; capacity: number; coach: string; values: Array<number | null>; noShow: number };
 
@@ -258,41 +318,33 @@ export function createSampleModel(context: SampleContext): SampleModel {
   }).map((slot, index) => ({ ...slot, index }));
   const privatePack = packages.find((item) => item.scope === "private" && item.type === "class_pack" && item.sessions);
   const privateUnitPrice = privatePack?.sessions ? privatePack.price / privatePack.sessions : 0;
-  const refundAmount = packages.find((item) => item.id === REFUND_PACKAGE)?.price ?? 0;
+  const refundProduct = packages.find((item) => item.id === SAMPLE_REFUND_PACKAGE);
   const days = new Map<string, DayRecord>();
   const months = new Map<string, MonthPlan>();
 
-  /**
-   * Rare events are counted for the whole month first and then placed on its days, so monthly
-   * figures stay steady (a small studio sells a handful of high-priced packages a month, and
-   * a private client misses a session about once a month) while weeks still vary.
-   */
   const monthPlan = (month: string): MonthPlan => {
     const cached = months.get(month);
     if (cached) return cached;
-    const first = `${month}-01`;
-    const start = parseLocalDate(first);
-    const length = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
-    const act = activity(first, today);
-    const place = (count: number, key: string) => Array.from({ length: count }, (_, index) => 1 + Math.floor(rand(`${key}|${index}`) * length));
-    const plan: MonthPlan = {
-      orders: Object.fromEntries(Object.entries(SALES_PER_MONTH).map(([packageId, perMonth]) => {
-        const count = whole((perMonth / 30) * length * act * (1 + 0.15 * wobble(`${month}|${packageId}`)), `${month}|${packageId}|n`);
-        return [packageId, place(count, `${month}|${packageId}|day`)];
-      })),
-      refunds: place(whole((REFUNDS_PER_MONTH / 30) * length * act * (1 + 0.6 * wobble(`${month}|refund`)), `${month}|refund|n`), `${month}|refund|day`),
-      privateAbsent: Object.fromEntries(Object.entries(SAMPLE_PRIVATE_BY_COACH).map(([coach, perMonth]) => {
-        const expected = (perMonth / 30) * length * act;
-        return [coach, place(whole((expected * PRIVATE_NO_SHOW) / (1 - PRIVATE_NO_SHOW), `${month}|${coach}|pn`), `${month}|${coach}|pn|day`)];
-      })),
-      privateCancelled: Object.fromEntries(Object.entries(SAMPLE_PRIVATE_BY_COACH).map(([coach, perMonth]) => {
-        const expected = (perMonth / 30) * length * act;
-        return [coach, place(whole((expected * PRIVATE_CANCEL) / (1 - PRIVATE_CANCEL), `${month}|${coach}|pc`), `${month}|${coach}|pc|day`)];
-      })),
-    };
+    const plan = planMonth(month, today);
     months.set(month, plan);
     return plan;
   };
+
+  // The order ledger, by day: paid orders count on the day they were paid, refunds on the day the money went back.
+  const ledgerFrom = context.ledgerFrom;
+  const ledgerSales = new Map<string, LedgerEvent[]>();
+  const ledgerRefunds = new Map<string, LedgerEvent[]>();
+  const push = (map: Map<string, LedgerEvent[]>, day: string, event: LedgerEvent) => map.set(day, [...(map.get(day) ?? []), event]);
+  for (const order of context.orders ?? []) {
+    const base = { packageId: order.packageId, name: order.packageName, channel: order.payChannel };
+    if (order.status === "已支付" || order.status === "退款中" || order.status === "已退款") {
+      push(ledgerSales, (order.paidAt ?? order.createdAt).slice(0, 10), { ...base, amount: order.actualAmount });
+    }
+    if (order.status === "已退款" && order.refundedAt) {
+      push(ledgerRefunds, order.refundedAt.slice(0, 10), { ...base, amount: order.refundAmount ?? order.actualAmount });
+    }
+  }
+  const fromLedger = (day: string) => ledgerFrom != null && day >= ledgerFrom;
 
   const dayRecord = (day: string): DayRecord => {
     const cached = days.get(day);
@@ -359,8 +411,18 @@ export function createSampleModel(context: SampleContext): SampleModel {
     const privateByCoach: Record<string, PrivateFigures> = Object.fromEntries(privateCoaches.map((name) => [name, { sessions: 0, absent: 0, cancelled: 0 }]));
     let allPrivateSessions = 0;
     let recognisedGroup = 0;
-    let refunds = 0;
-    const orders: Record<string, number> = {};
+    const typeOf = (packageId: string) => (packages.find((item) => item.id === packageId)?.scope === "private" ? "private" : "group");
+    const inType = (packageId: string) => (typeOf(packageId) === "private" ? showPrivateSales : showGroupSales);
+    const sold: Record<string, { name: string; orders: number; amount: number }> = {};
+    const byChannel: Partial<Record<PayChannel, { orders: number; amount: number }>> = {};
+    let sampleSales = { orders: 0, amount: 0 };
+    let refund = 0;
+    let ledgerDays = 0;
+    let sampleDays = 0;
+    const sell = (packageId: string, name: string, count: number, amount: number) => {
+      const row = sold[packageId] ?? { name, orders: 0, amount: 0 };
+      sold[packageId] = { name: row.name, orders: row.orders + count, amount: row.amount + amount };
+    };
     const renewals = SAMPLE_RENEWALS.map((line) => ({ name: line.name, type: line.type, due: 0, renewed: 0 }));
 
     for (let day = range.start; day <= range.end; day = addDays(day, 1)) {
@@ -384,8 +446,25 @@ export function createSampleModel(context: SampleContext): SampleModel {
         own.absent += item.absent;
         own.cancelled += item.cancelled;
       }
-      for (const [packageId, count] of Object.entries(record.orders)) orders[packageId] = (orders[packageId] ?? 0) + count;
-      refunds += record.refunds;
+      if (fromLedger(day)) {
+        ledgerDays += 1;
+        for (const event of ledgerSales.get(day) ?? []) {
+          if (!inType(event.packageId)) continue;
+          sell(event.packageId, event.name, 1, event.amount);
+          const channel = byChannel[event.channel] ?? { orders: 0, amount: 0 };
+          byChannel[event.channel] = { orders: channel.orders + 1, amount: channel.amount + event.amount };
+        }
+        for (const event of ledgerRefunds.get(day) ?? []) if (inType(event.packageId)) refund += event.amount;
+      } else {
+        sampleDays += 1;
+        for (const [packageId, count] of Object.entries(record.orders)) {
+          const product = packages.find((item) => item.id === packageId);
+          if (!product || !inType(packageId)) continue;
+          sell(packageId, product.name, count, product.price * count);
+          sampleSales = { orders: sampleSales.orders + count, amount: sampleSales.amount + product.price * count };
+        }
+        if (showGroupSales && refundProduct) refund += record.refunds * refundProduct.price;
+      }
       recognisedGroup += record.recognisedGroup;
       record.renewals.forEach((line, index) => {
         renewals[index].due += line.due;
@@ -423,15 +502,21 @@ export function createSampleModel(context: SampleContext): SampleModel {
     const cancelled = sum(slotRows.map((slot) => slot.cancelled)) + sum(privateRows.map((row) => row.cancelled));
     const seats = sum(slotRows.map((slot) => slot.sessions * slot.capacity));
 
-    const sales = Object.entries(orders).flatMap(([packageId, count]): SalesRow[] => {
+    const sales = Object.entries(sold).map(([packageId, row]): SalesRow => {
       const product = packages.find((item) => item.id === packageId);
-      if (!product) return [];
-      const type = product.scope === "private" ? "private" : "group";
-      if ((type === "group" && !showGroupSales) || (type === "private" && !showPrivateSales)) return [];
-      return [{ packageId, name: product.name, price: product.price, amount: product.price * count, orders: count, type }];
+      return { packageId, name: product?.name ?? row.name, price: product?.price ?? (row.orders ? row.amount / row.orders : 0), amount: row.amount, orders: row.orders, type: typeOf(packageId) };
     }).sort((a, b) => b.amount - a.amount);
     const gross = sum(sales.map((row) => row.amount));
-    const refund = showGroupSales ? refunds * refundAmount : 0;
+    const orderCount = sum(sales.map((row) => row.orders));
+    // Sample days split by the usual channel shares; ledger days use each order's own channel.
+    for (const row of channelSplit(sampleSales.amount, sampleSales.orders)) {
+      const channel = byChannel[row.channel] ?? { orders: 0, amount: 0 };
+      byChannel[row.channel] = { orders: channel.orders + row.orders, amount: channel.amount + row.amount };
+    }
+    const channels: ChannelRow[] = (Object.entries(byChannel) as Array<[PayChannel, { orders: number; amount: number }]>)
+      .filter(([, row]) => row.orders > 0)
+      .map(([channel, row]) => ({ channel, orders: row.orders, amount: row.amount, share: gross ? Math.round((row.amount / gross) * 100) : 0 }))
+      .sort((a, b) => b.amount - a.amount);
     const recognised = Math.round((showGroupSales ? recognisedGroup : 0) + (showPrivateSales ? allPrivateSessions * privateUnitPrice : 0));
     const renewalRows = renewals.filter((line) => (line.type === "group" ? showGroupSales : showPrivateSales));
     const due = sum(renewalRows.map((line) => line.due));
@@ -451,11 +536,13 @@ export function createSampleModel(context: SampleContext): SampleModel {
       cancelRate: rate(cancelled, attended + absent + cancelled),
       noShowRate: rate(absent, attended + absent),
       sales,
-      orders: sum(sales.map((row) => row.orders)),
+      orders: orderCount,
       gross,
       refund,
       cash: gross - refund,
       recognised,
+      channels,
+      salesSource: ledgerDays && sampleDays ? "mixed" : ledgerDays ? "orders" : "sample",
       renewals: renewalRows,
       renewRate: due ? Math.round((sum(renewalRows.map((line) => line.renewed)) / due) * 100) : null,
     };
@@ -612,6 +699,8 @@ export type FinanceMonth = {
   month: string;
   /** The month is still running. */
   partial: boolean;
+  /** Sales and refunds from 订单管理, the sample model, or both (the month the ledger starts in). */
+  source: PeriodFigures["salesSource"];
   orders: number;
   gross: number;
   refund: number;
@@ -626,6 +715,7 @@ export function financeMonth(month: { key: string; label: string; partial: boole
     key: month.key,
     month: month.label,
     partial: month.partial,
+    source: figures.salesSource,
     orders: figures.orders,
     gross: figures.gross,
     refund: figures.refund,

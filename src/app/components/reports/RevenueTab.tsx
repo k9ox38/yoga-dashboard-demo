@@ -3,7 +3,7 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 import type { DemoOrder, DemoReconRecord } from "../../lib/demoCommerce";
 import { orderTodos, pendingRecon, type PrepaidBalance, type PrepaidMember } from "../../lib/reportMetrics";
 import { rangeDays } from "../../lib/reportPeriods";
-import { channelSplit, type ChannelRow, type CourseType, type FinanceMonth, type SalesRow } from "../../lib/reportSamples";
+import type { ChannelRow, CourseType, FinanceMonth, PeriodFigures, SalesRow } from "../../lib/reportSamples";
 import {
   CardHeader, EMERALD, GRID, Insight, KpiGrid, LinkButton, LiveBadge, Meter, MetricDefinitions, SKY, TypeTag,
   axisTick, cardClass, legendProps, seriesKpi, tableHeadClass, tooltipProps, yuan, yuanAxis, type Kpi, type PeriodSeries,
@@ -22,6 +22,10 @@ export type RevenueReport = {
   prepaidMonths: number | null;
   todos: ReturnType<typeof orderTodos>;
   recon: ReturnType<typeof pendingRecon>;
+  /** First day whose sales and refunds come from 订单管理. */
+  ledgerFrom: string;
+  /** Where this period's sales and refunds come from. */
+  source: PeriodFigures["salesSource"];
   csv: Array<Array<string | number>>;
 };
 
@@ -39,9 +43,11 @@ export function buildRevenueReport(input: {
   orders: DemoOrder[];
   reconRecords: DemoReconRecord[];
   type: CourseType;
+  ledgerFrom: string;
 }): RevenueReport {
   const { series, months, prepaid, prepaidMembers, type } = input;
-  const { sales, gross, orders } = series.now;
+  const { sales, gross, orders, channels } = series.now;
+  const fromOrders = (f: PeriodFigures) => f.salesSource === "orders";
   const ticket = (orderCount: number, amount: number) => (orderCount ? amount / orderCount : null);
   const refundRate = (refund: number, amount: number) => (amount ? Math.round((refund / amount) * 1000) / 10 : 0);
   // The live balance, narrowed to the course type when one is picked.
@@ -51,7 +57,7 @@ export function buildRevenueReport(input: {
   const balanceMonths = coverage(balance);
 
   const kpis: Kpi[] = [
-    seriesKpi(series, "现金收入", (f) => f.cash, { format: yuan }),
+    seriesKpi(series, "现金收入", (f) => f.cash, { format: yuan, live: fromOrders }),
     seriesKpi(series, "消课确认收入", (f) => f.recognised, { format: yuan }),
     seriesKpi(series, "净增预收", (f) => f.cash - f.recognised, { format: signedYuan, change: "yuan" }),
     {
@@ -60,21 +66,20 @@ export function buildRevenueReport(input: {
       previous: balanceMonths == null ? "本期暂无消课确认收入" : `约 ${balanceMonths} 个月的确认收入`,
       live: true,
     },
-    seriesKpi(series, "退款", (f) => f.refund, { format: yuan, higherIsGood: false, note: (f) => `退款率 ${refundRate(f.refund, f.gross)}%` }),
-    seriesKpi(series, "客单价", (f) => ticket(f.orders, f.gross), { format: yuan, empty: "本期暂无已支付订单", note: (f) => `${f.orders} 单` }),
+    seriesKpi(series, "退款", (f) => f.refund, { format: yuan, higherIsGood: false, note: (f) => `退款率 ${refundRate(f.refund, f.gross)}%`, live: fromOrders }),
+    seriesKpi(series, "客单价", (f) => ticket(f.orders, f.gross), { format: yuan, empty: "本期暂无已支付订单", note: (f) => `${f.orders} 单`, live: fromOrders }),
   ];
 
-  const channels = channelSplit(gross, orders);
   const csv: Array<Array<string | number>> = [
     ["月度收入明细（示例）"],
-    ["月份", "订单数", "销售额", "退款", "现金收入", "消课确认收入", "净增预收"],
-    ...[...months].reverse().map((month) => [month.partial ? `${month.key}（截至今天）` : month.key, month.orders, month.gross, month.refund, month.cash, month.recognised, month.netPrepaid]),
+    ["月份", "订单数", "销售额", "退款", "现金收入", "消课确认收入", "净增预收", "销售与退款来源"],
+    ...[...months].reverse().map((month) => [month.partial ? `${month.key}（截至今天）` : month.key, month.orders, month.gross, month.refund, month.cash, month.recognised, month.netPrepaid, SOURCE_LABEL[month.source]]),
     [],
-    ["产品销售（示例）"],
+    [`产品销售（${SOURCE_LABEL[series.now.salesSource]}）`],
     ["产品", "类型", "单价", "订单数", "销售额"],
     ...sales.map((row) => [row.name, row.type === "private" ? "私教" : "小班", row.price, row.orders, row.amount]),
     [],
-    ["支付渠道（示例）"],
+    [`支付渠道（${SOURCE_LABEL[series.now.salesSource]}）`],
     ["渠道", "订单数", "金额", "占比"],
     ...channels.map((row) => [row.channel, row.orders, row.amount, `${row.share}%`]),
     [],
@@ -85,15 +90,18 @@ export function buildRevenueReport(input: {
 
   return {
     kpis, months, sales, gross, orders, channels, prepaid, prepaidMembers, prepaidMonths: type === "全部" ? coverage(prepaid.total) : null,
-    todos: orderTodos(input.orders), recon: pendingRecon(input.reconRecords), csv,
+    todos: orderTodos(input.orders), recon: pendingRecon(input.reconRecords), ledgerFrom: input.ledgerFrom, source: series.now.salesSource, csv,
   };
 }
 
 const signedYuan = (value: number) => `${value < 0 ? "−" : "+"}${yuan(Math.abs(value))}`;
 
-export const REVENUE_METRICS: Array<[string, string]> = [
-  ["销售额", "已支付订单标价合计（含后续退款）"],
-  ["现金收入", "销售额 − 退款"],
+const SOURCE_LABEL: Record<PeriodFigures["salesSource"], string> = { orders: "订单管理", mixed: "订单管理 + 示例", sample: "示例" };
+
+const revenueMetrics = (ledgerFrom: string): Array<[string, string]> => [
+  ["数据来源", `${ledgerFrom} 起的订单、销售额与退款取自订单管理；更早月份与消课确认收入为示例`],
+  ["销售额", "已支付订单实付金额合计（含之后退款的订单），按支付日计"],
+  ["现金收入", "销售额 − 已退款金额（按退款日计；退款中的订单确认后才扣除）"],
   ["消课确认收入", "出勤课时 × 课包单价，月卡按天摊销"],
   ["净增预收", "现金收入 − 消课确认收入"],
   ["预收余额", "私教剩余节数 × 单节价 + 有效月卡/季卡未使用天数折算"],
@@ -105,19 +113,19 @@ export function RevenueTab({ report, onNavigate }: { report: RevenueReport; onNa
     <div className="space-y-5">
       <KpiGrid kpis={report.kpis} />
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[2fr_1fr]">
-        <MonthlyFinance months={report.months} />
+        <MonthlyFinance months={report.months} ledgerFrom={report.ledgerFrom} />
         <PrepaidBreakdown report={report} onMembers={() => onNavigate("/members")} />
       </div>
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[3fr_2fr]">
         <ProductSales report={report} onPackages={() => onNavigate("/packages")} />
         <FinanceTodos report={report} onNavigate={onNavigate} />
       </div>
-      <MetricDefinitions metrics={REVENUE_METRICS} />
+      <MetricDefinitions metrics={revenueMetrics(report.ledgerFrom)} />
     </div>
   );
 }
 
-function MonthlyFinance({ months }: { months: FinanceMonth[] }) {
+function MonthlyFinance({ months, ledgerFrom }: { months: FinanceMonth[]; ledgerFrom: string }) {
   const recent = months.slice(-6);
   const rows = [...recent].reverse();
   const totals = recent.reduce((sum, month) => ({
@@ -128,7 +136,7 @@ function MonthlyFinance({ months }: { months: FinanceMonth[] }) {
   const axis = yuanAxis(Math.max(...recent.flatMap((month) => [month.cash, month.recognised])));
   return (
     <section className={`${cardClass} overflow-hidden`}>
-      <CardHeader title="月度收入明细" subtitle={`近 6 个月 · 单位：元（示例）${running ? ` · ${running.month}截至今天` : ""}`} />
+      <CardHeader title="月度收入明细" subtitle={`近 6 个月 · 单位：元 · ${Number(ledgerFrom.slice(5, 7))} 月起取自订单管理，之前为示例${running ? ` · ${running.month}截至今天` : ""}`} />
       <div className="h-[220px] px-3 pt-4">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={recent} margin={{ top: 4, right: 12, left: 4, bottom: 0 }} barGap={2}>
@@ -158,7 +166,7 @@ function MonthlyFinance({ months }: { months: FinanceMonth[] }) {
           <tbody>
             {rows.map((month) => (
               <tr key={month.key} className="border-t border-stone-100 tabular-nums text-stone-700">
-                <td className="px-5 py-2.5 text-stone-900">{month.key}{month.partial && <span className="ml-2 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-600">截至今天</span>}</td>
+                <td className="px-5 py-2.5 text-stone-900">{month.key}{month.source === "orders" ? <span className="ml-2 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-700">订单</span> : <span className="ml-2 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-600">示例</span>}{month.partial && <span className="ml-1 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-600">截至今天</span>}</td>
                 <td className="px-4 text-right">{month.orders}</td>
                 <td className="px-4 text-right">{yuan(month.gross)}</td>
                 <td className="px-4 text-right">{month.refund ? <span className="text-rose-700">−{yuan(month.refund)}</span> : "—"}</td>
@@ -230,7 +238,7 @@ function ProductSales({ report, onPackages }: { report: RevenueReport; onPackage
   const max = Math.max(1, ...report.sales.map((row) => row.amount));
   return (
     <section className={`${cardClass} overflow-hidden`}>
-      <CardHeader title="产品销售" subtitle="本期已支付订单 · 按产品（示例）" action={{ label: "套餐管理", onClick: onPackages }} />
+      <CardHeader title="产品销售" subtitle={`本期已支付订单 · 按产品${report.source === "orders" ? " · 取自订单管理" : report.source === "mixed" ? "（订单管理 + 示例）" : "（示例）"}`} badge={report.source === "orders" ? <LiveBadge /> : undefined} action={{ label: "套餐管理", onClick: onPackages }} />
       <div className="relative overflow-x-auto">
         <table className="w-full min-w-[600px] text-sm">
           <thead className={tableHeadClass}>
