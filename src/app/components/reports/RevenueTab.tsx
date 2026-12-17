@@ -3,10 +3,11 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 import type { DemoOrder, DemoReconRecord } from "../../lib/demoCommerce";
 import { orderTodos, pendingRecon, type PrepaidBalance, type PrepaidMember } from "../../lib/reportMetrics";
 import { rangeDays } from "../../lib/reportPeriods";
+import type { DayRecognition } from "../../lib/recognition";
 import type { ChannelRow, CourseType, FinanceMonth, PeriodFigures, SalesRow } from "../../lib/reportSamples";
 import {
   CardHeader, EMERALD, GRID, Insight, KpiGrid, LinkButton, LiveBadge, Meter, MetricDefinitions, SKY, TypeTag,
-  axisTick, cardClass, legendProps, seriesKpi, tableHeadClass, tooltipProps, yuan, yuanAxis, type Kpi, type PeriodSeries,
+  axisTick, cardClass, legendProps, liveRecognisedNote, seriesKpi, tableHeadClass, tooltipProps, yuan, yuanAxis, type Kpi, type PeriodSeries,
 } from "./ReportUi";
 
 export type RevenueReport = {
@@ -26,6 +27,8 @@ export type RevenueReport = {
   ledgerFrom: string;
   /** Where this period's sales and refunds come from. */
   source: PeriodFigures["salesSource"];
+  /** Today's 消课, live from members' cards and 签到. */
+  today: DayRecognition;
   csv: Array<Array<string | number>>;
 };
 
@@ -44,6 +47,7 @@ export function buildRevenueReport(input: {
   reconRecords: DemoReconRecord[];
   type: CourseType;
   ledgerFrom: string;
+  todayRecognition: DayRecognition;
 }): RevenueReport {
   const { series, months, prepaid, prepaidMembers, type } = input;
   const { sales, gross, orders, channels } = series.now;
@@ -58,7 +62,7 @@ export function buildRevenueReport(input: {
 
   const kpis: Kpi[] = [
     seriesKpi(series, "现金收入", (f) => f.cash, { format: yuan, live: fromOrders }),
-    seriesKpi(series, "消课确认收入", (f) => f.recognised, { format: yuan }),
+    seriesKpi(series, "消课确认收入", (f) => f.recognised, { format: yuan, note: liveRecognisedNote, live: (f) => f.recognisedSource === "live" }),
     seriesKpi(series, "净增预收", (f) => f.cash - f.recognised, { format: signedYuan, change: "yuan" }),
     {
       label: type === "全部" ? "预收余额" : `预收余额 · ${type}`,
@@ -83,6 +87,11 @@ export function buildRevenueReport(input: {
     ["渠道", "订单数", "金额", "占比"],
     ...channels.map((row) => [row.channel, row.orders, row.amount, `${row.share}%`]),
     [],
+    ["今日消课（实时）", Math.round(input.todayRecognition.total)],
+    ["月卡 / 季卡按天确认", Math.round(input.todayRecognition.passes.amount)],
+    ["私教签到", Math.round(input.todayRecognition.privateClasses.amount)],
+    ["课时包签到", Math.round(input.todayRecognition.groupPacks.amount)],
+    [],
     ["预收余额（实时）", prepaid.total],
     ["会员", "私教剩余节数", "私教金额", "卡种", "剩余天数", "卡金额", "合计"],
     ...prepaidMembers.map((row) => [row.name, row.privateSessions, Math.round(row.privateValue), row.passName ?? "—", row.passPending ? "待激活" : row.passDaysLeft ?? "—", Math.round(row.passValue), Math.round(row.total)]),
@@ -90,7 +99,8 @@ export function buildRevenueReport(input: {
 
   return {
     kpis, months, sales, gross, orders, channels, prepaid, prepaidMembers, prepaidMonths: type === "全部" ? coverage(prepaid.total) : null,
-    todos: orderTodos(input.orders), recon: pendingRecon(input.reconRecords), ledgerFrom: input.ledgerFrom, source: series.now.salesSource, csv,
+    todos: orderTodos(input.orders), recon: pendingRecon(input.reconRecords), ledgerFrom: input.ledgerFrom, source: series.now.salesSource,
+    today: input.todayRecognition, csv,
   };
 }
 
@@ -99,12 +109,12 @@ const signedYuan = (value: number) => `${value < 0 ? "−" : "+"}${yuan(Math.abs
 const SOURCE_LABEL: Record<PeriodFigures["salesSource"], string> = { orders: "订单管理", mixed: "订单管理 + 示例", sample: "示例" };
 
 const revenueMetrics = (ledgerFrom: string): Array<[string, string]> => [
-  ["数据来源", `${ledgerFrom} 起的订单、销售额与退款取自订单管理；更早月份与消课确认收入为示例`],
+  ["数据来源", `${ledgerFrom} 起的订单、销售额与退款取自订单管理；今天的消课确认收入取自会员卡包与签到；更早的月份与消课为示例`],
   ["销售额", "已支付订单实付金额合计（含之后退款的订单），按支付日计"],
   ["现金收入", "销售额 − 已退款金额（按退款日计；退款中的订单确认后才扣除）"],
-  ["消课确认收入", "出勤课时 × 课包单价，月卡按天摊销"],
+  ["消课确认收入", "月卡/季卡按有效天数逐日确认（售价 ÷ 有效天数）；私教与课时包按签到确认（售价 ÷ 节数），预约、取消、缺席不确认"],
   ["净增预收", "现金收入 − 消课确认收入"],
-  ["预收余额", "私教剩余节数 × 单节价 + 有效月卡/季卡未使用天数折算"],
+  ["预收余额", "私教未上课节数（可用 + 预约冻结）× 单节价 + 有效月卡/季卡未使用天数折算"],
   ["客单价", "销售额 ÷ 已支付订单数"],
 ];
 
@@ -136,7 +146,7 @@ function MonthlyFinance({ months, ledgerFrom }: { months: FinanceMonth[]; ledger
   const axis = yuanAxis(Math.max(...recent.flatMap((month) => [month.cash, month.recognised])));
   return (
     <section className={`${cardClass} overflow-hidden`}>
-      <CardHeader title="月度收入明细" subtitle={`近 6 个月 · 单位：元 · ${Number(ledgerFrom.slice(5, 7))} 月起取自订单管理，之前为示例${running ? ` · ${running.month}截至今天` : ""}`} />
+      <CardHeader title="月度收入明细" subtitle={`近 6 个月 · 单位：元 · 销售与退款 ${Number(ledgerFrom.slice(5, 7))} 月起取自订单管理，之前为示例 · 消课确认收入今天取自签到与卡包${running ? ` · ${running.month}截至今天` : ""}`} />
       <div className="h-[220px] px-3 pt-4">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={recent} margin={{ top: 4, right: 12, left: 4, bottom: 0 }} barGap={2}>
@@ -215,6 +225,7 @@ function PrepaidBreakdown({ report, onMembers }: { report: RevenueReport; onMemb
           <div className="flex justify-between gap-3"><span className="flex items-center gap-1.5"><i className="size-2.5 rounded-sm bg-emerald-700" />月卡 / 季卡 {prepaid.activePasses} 张未用天数</span><span className="tabular-nums">{yuan(prepaid.passValue)}</span></div>
         </div>
         <Insight>{report.prepaidMonths == null ? `预收余额中私教占 ${privateShare}%` : `预收余额约等于 ${report.prepaidMonths} 个月的消课确认收入，其中私教占 ${privateShare}%`}，需要排够私教课，会员才能在有效期内用完。</Insight>
+        <TodayRecognition today={report.today} />
       </div>
       <div className="mt-4 flex-1 border-t border-stone-100">
         <div className="px-5 pb-1 pt-3 text-[11px] uppercase tracking-wider text-stone-500">余额最多的会员</div>
@@ -313,5 +324,24 @@ function FinanceTodos({ report, onNavigate }: { report: RevenueReport; onNavigat
         );
       })}
     </section>
+  );
+}
+
+/** Today's 消课: what the balance above is turning into revenue today. */
+function TodayRecognition({ today }: { today: DayRecognition }) {
+  const { passes, privateClasses, groupPacks } = today;
+  return (
+    <div className="mt-4 rounded-lg border border-stone-200 p-3">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-xs font-medium text-stone-700">今日消课确认</span>
+        <span className="text-base font-semibold tabular-nums text-stone-900">{yuan(today.total)}</span>
+      </div>
+      <div className="mt-2 space-y-1.5 text-xs text-stone-600">
+        <div className="flex justify-between gap-3"><span>月卡 / 季卡 {passes.cards} 张按天确认</span><span className="tabular-nums">{yuan(passes.amount)}</span></div>
+        <div className="flex justify-between gap-3"><span>私教签到 {privateClasses.sessions} 节{privateClasses.waiting ? ` · 待签到 ${privateClasses.waiting} 节` : ""}</span><span className="tabular-nums">{yuan(privateClasses.amount)}</span></div>
+        {groupPacks.sessions > 0 && <div className="flex justify-between gap-3"><span>课时包签到 {groupPacks.sessions} 节</span><span className="tabular-nums">{yuan(groupPacks.amount)}</span></div>}
+      </div>
+      <p className="mt-2 text-[11px] leading-4 text-stone-500">私教课签到后确认收入，并从预收余额中扣除；取消或缺席不扣次。</p>
+    </div>
   );
 }

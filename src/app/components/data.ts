@@ -78,6 +78,10 @@ export type Reservation = {
   status: "已确认" | "已取消" | "已签到" | "未到";
   benefit: "月卡权益" | "扣次 1 次" | "无";
   bookedAt: string;
+  /** For a 扣次 booking: the card the session comes out of. */
+  cardId?: string;
+  /** For a 扣次 booking: what one session is worth (pack price ÷ sessions), recognised at 签到. */
+  chargeValue?: number;
 };
 
 export type Member = {
@@ -156,6 +160,7 @@ export const classSessions: ClassSession[] = [
   { id: "s8", classId: "t3", instructor: "陈丽",   room: "C 馆", date: addDays(3), start: "20:00", end: "21:00", booked: 14, difficulty: 2, isVisible: true  },
   { id: "s9", classId: "t8", instructor: "吴安雅", room: "私教室 1", date: addDays(4), start: "14:00", end: "15:00", booked: 0, difficulty: 2, isVisible: true },
   { id: "s10", classId: "t8", instructor: "陈丽", room: "私教室 2", date: addDays(5), start: "16:30", end: "17:30", booked: 0, difficulty: 2, isVisible: true },
+  { id: "s11", classId: "t8", instructor: "吴安雅", room: "私教室 1", date: addDays(0), start: "15:00", end: "16:00", booked: 1, difficulty: 2, isVisible: true },
 ];
 
 export const reservations: Reservation[] = [
@@ -168,6 +173,8 @@ export const reservations: Reservation[] = [
   { id: "r8", member: "李然", memberId: "M000135", sessionId: "s6", className: "产前产后", date: addDays(2), time: "10:00", status: "已取消", benefit: "无", bookedAt: `${addDays(-1)} 20:51` },
   { id: "r9", member: "张敏", memberId: "M000136", sessionId: "s8", className: "深度放松", date: addDays(3), time: "20:00", status: "已取消", benefit: "无", bookedAt: `${addDays(-1)} 07:08` },
   { id: "r10", member: "吴桐", memberId: "M000137", sessionId: "s2", className: "舒缓基础", date: addDays(0), time: "09:30", status: "未到", benefit: "月卡权益", bookedAt: `${addDays(-2)} 17:25` },
+  // 林晓's 预约冻结 session: 签到 uses it up and recognises ¥320.
+  { id: "r11", member: "林晓", memberId: "M000128", sessionId: "s11", className: "一对一私教", date: addDays(0), time: "15:00", status: "已确认", benefit: "扣次 1 次", bookedAt: `${addDays(-1)} 18:40`, cardId: "M000128-private", chargeValue: 320 },
 ];
 
 export const packageProducts: PackageProduct[] = [

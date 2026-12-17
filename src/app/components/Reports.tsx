@@ -16,6 +16,7 @@ import {
   type PeriodPreset, type RiskMember, type RiskStatus,
 } from "../lib/reportMetrics";
 import { COMPARE_MODES, monthRanges, reportWindow, weekRanges, type CompareMode } from "../lib/reportPeriods";
+import { recognitionOn } from "../lib/recognition";
 import {
   ALL_COACHES, COURSE_TYPES, SAMPLE_COHORTS, SAMPLE_FUNNEL, SAMPLE_VISIT_SHARES, courseRows, createSampleModel,
   financeMonth, ledgerStart, reservationsInFilter, sessionsInFilter, splitByShare, type CourseType, type FinanceMonth,
@@ -28,12 +29,12 @@ import { RevenueTab, buildRevenueReport } from "./reports/RevenueTab";
 import { CoachesTab, buildCoachesReport } from "./reports/CoachesTab";
 import {
   Card, CardHeader, EMERALD, GRID, Insight, KpiGrid, MetricDefinitions, MiniStat, NEUTRAL, SKY, axisTick, buttonClass,
-  cardClass, heatClass, legendProps, seriesKpi, tooltipProps, yuan, yuanAxis, type Kpi, type PeriodSeries,
+  cardClass, heatClass, legendProps, liveRecognisedNote, seriesKpi, tooltipProps, yuan, yuanAxis, type Kpi, type PeriodSeries,
 } from "./reports/ReportUi";
 
 type TabId = "overview" | "courses" | "members" | "revenue" | "coaches";
 
-const sampleNote = (ledgerFrom: string) => `会员、卡包、排课、预约、订单与对账为演示数据；${ledgerFrom} 起的销售与退款取自订单管理；更早的营收与出勤、满班、留存趋势为示例数值`;
+const sampleNote = (ledgerFrom: string) => `会员、卡包、排课、预约、订单与对账为演示数据；${ledgerFrom} 起的销售与退款取自订单管理，今天的消课确认收入取自会员卡包与签到；更早的营收与出勤、满班、留存趋势为示例数值`;
 
 /** What the course-type and coach filters leave out on each tab, if anything. */
 function filterScope(tab: TabId, filter: ReportFilter): string[] {
@@ -71,11 +72,15 @@ export function Reports() {
   const filtered = filter.type !== "全部" || filter.coach !== ALL_COACHES;
 
   const ledgerFrom = ledgerStart(today);
-  // Sales and refunds from ledgerFrom on come from 订单管理, so edits there show here straight away.
-  const model = useMemo(
-    () => createSampleModel({ templates, sessions, packages, today, orders, ledgerFrom }),
-    [templates, sessions, packages, today, orders, ledgerFrom],
-  );
+  // Sales and refunds from ledgerFrom on come from 订单管理, and today's 消课 from members' cards and
+  // 签到, so edits on those pages show here straight away.
+  const model = useMemo(() => {
+    const recognitionSource = { members, packages, reservations, sessions, templates };
+    return createSampleModel({
+      templates, sessions, packages, today, orders, ledgerFrom,
+      liveFrom: today, recognition: (day) => recognitionOn(day, recognitionSource),
+    });
+  }, [templates, sessions, packages, today, orders, ledgerFrom, members, reservations]);
 
   const data = useMemo(() => {
     const series: PeriodSeries = {
@@ -106,7 +111,7 @@ export function Reports() {
 
     const overviewKpis: Kpi[] = [
       seriesKpi(series, "现金收入", (f) => f.cash, { format: yuan, live: fromOrders }),
-      seriesKpi(series, "消课确认收入", (f) => f.recognised, { format: yuan }),
+      seriesKpi(series, "消课确认收入", (f) => f.recognised, { format: yuan, note: liveRecognisedNote, live: (f) => f.recognisedSource === "live" }),
       seriesKpi(series, "出勤人次", (f) => f.attended),
       seriesKpi(series, "小班课满班率", (f) => f.fill, { format: (value) => `${value}%`, change: "pt", empty: "私教为 1 对 1，不计满班率" }),
       { label: `近 ${AT_RISK_DAYS} 天到访会员`, value: String(active.length), previous: `共 ${members.length} 位会员`, live: true },
@@ -131,6 +136,7 @@ export function Reports() {
       revenueReport: buildRevenueReport({
         series, months, prepaid, prepaidMembers: prepaidByMember(members, packages, today),
         orders, reconRecords, type: filter.type, ledgerFrom,
+        todayRecognition: recognitionOn(today, { members, packages, reservations, sessions, templates }),
       }),
       coachesReport: buildCoachesReport({ series, instructors, sessions: liveSessions, upcoming, filter, today }),
     };
@@ -191,7 +197,7 @@ export function Reports() {
           <div>
             <div className="flex items-center gap-2"><h1 className="text-2xl font-semibold">数据报表</h1><span className="rounded-full bg-stone-200 px-2.5 py-1 text-[11px] font-medium text-stone-600">示例数据</span></div>
             <p className="mt-1.5 text-sm text-stone-600">{win.label} · 对比 {win.compare.label}（{rangeText(win.compare)}）· 数据更新于 {dataUpdatedStamp(now)}</p>
-            <p className="mt-1 text-xs text-stone-500">会员、卡包、排课、预约与订单取自演示数据（标「实时」）；{Number(ledgerFrom.slice(5, 7))} 月 {Number(ledgerFrom.slice(8, 10))} 日起的销售与退款与订单管理一致，更早的营收和出勤、满班、留存趋势为示例数值。</p>
+            <p className="mt-1 text-xs text-stone-500">会员、卡包、排课、预约与订单取自演示数据（标「实时」）；{Number(ledgerFrom.slice(5, 7))} 月 {Number(ledgerFrom.slice(8, 10))} 日起的销售与退款与订单管理一致，今天的消课确认收入取自会员卡包与签到；更早的营收和出勤、满班、留存趋势为示例数值。</p>
           </div>
           <div className="flex gap-2">
             <button onClick={() => setSubscribed((value) => !value)} aria-pressed={subscribed} className={buttonClass}>{subscribed ? <Check className="size-4 text-emerald-700" /> : <Mail className="size-4" />}{subscribed ? "已订阅月报" : "订阅月报"}</button>
@@ -315,11 +321,11 @@ function RevenueComposition({ data }: { data: ReportData }) {
 }
 
 const OVERVIEW_METRICS: Array<[string, string]> = [
-  ["现金收入", "已支付订单实付 − 退款"], ["消课确认收入", "出勤课时 × 课包单价，月卡按天摊销"],
+  ["现金收入", "已支付订单实付 − 退款"], ["消课确认收入", "月卡/季卡按有效天数逐日确认；私教与课时包按签到确认（售价 ÷ 节数）"],
   ["满班率", "小班课出勤人次 ÷ 排课总容量"], ["出勤率", "出勤 ÷（出勤 + 缺席），取消不计入"],
   ["出勤人次", "区间内小班课出勤人次 + 私教消课节数"],
   ["到访会员", `近 ${AT_RISK_DAYS} 天内至少上课 1 次（按最近上课日期）`], ["流失风险", `有上课记录但超过 ${AT_RISK_DAYS} 天未到访`],
-  ["续卡率", "区间内到期/用完的卡包中，14 天内续购的比例"], ["预收余额", "私教剩余节数 × 单节价 + 有效月卡/季卡未使用天数折算"],
+  ["续卡率", "区间内到期/用完的卡包中，14 天内续购的比例"], ["预收余额", "私教未上课节数（可用 + 预约冻结）× 单节价 + 有效月卡/季卡未使用天数折算"],
 ];
 
 type AlertItem = { kind: "预警" | "机会" | "待办"; title: string; detail: string; action: string; onClick: () => void };

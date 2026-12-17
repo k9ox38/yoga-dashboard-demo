@@ -1,6 +1,6 @@
 import { addDays, daysBetween } from "./dates";
 import { computeMonthlyStatus } from "./cardStatus";
-import type { CardKind, Member, MemberActivity, MemberCard, PackageProduct } from "../components/data";
+import type { CardKind, Member, MemberActivity, MemberCard, PackageProduct, Reservation } from "../components/data";
 import type { DemoOrder } from "./demoCommerce";
 
 /*
@@ -121,6 +121,8 @@ export function refundCard(
       privateRemaining: Math.max(0, member.privateRemaining - (card.remainingSessions ?? 0)),
       privateFrozen: othersLeft ? member.privateFrozen : false,
       privateRefunded: !othersLeft,
+      // With no private pack left, nothing is held for bookings either.
+      frozen: othersLeft ? member.frozen : 0,
     };
   }
   next = { ...next, activities: [memberActivity(`退款：${product?.name ?? "卡包"}${money}${orderSuffix(order)}，卡包已失效`, actor), ...member.activities] };
@@ -162,4 +164,59 @@ export function withOrderCards(members: Member[], orders: DemoOrder[], packages:
     const extra = cardsByMember.get(member.id);
     return extra ? { ...member, cards: [...member.cards, ...extra] } : member;
   });
+}
+
+/* ─── Private bookings ───────────────────────────── */
+
+/** The card a 扣次 booking takes its session from, and what one session is worth. */
+export function chargeForBooking(member: Member, packages: PackageProduct[]): { cardId: string; value: number } | undefined {
+  const productOf = (card: MemberCard) => packages.find((product) => product.id === card.packageId);
+  const usable = (card: MemberCard) => !card.refunded && (card.remainingSessions ?? 0) > 0;
+  const card = member.cards.find((item) => item.packageId === member.privatePackageId && usable(item))
+    ?? member.cards.find((item) => productOf(item)?.scope === "private" && usable(item));
+  if (!card) return undefined;
+  const product = productOf(card);
+  return { cardId: card.id, value: product?.sessions ? product.price / product.sessions : 0 };
+}
+
+type Hold = "reserved" | "used" | "released";
+const holdOf = (status: Reservation["status"] | null): Hold =>
+  status === "已确认" ? "reserved" : status === "已签到" ? "used" : "released";
+/** What each state takes from the member's sessions, from before booking: [可用, 预约冻结]. */
+const HOLD: Record<Hold, [number, number]> = { reserved: [-1, 1], used: [-1, 0], released: [0, 0] };
+
+/**
+ * Moves a 扣次 booking from one status to another (`from` = null for a new booking). Booking holds
+ * a session (可用 → 预约冻结), 签到 uses it up, and cancelling or 未到 gives it back: the member page's
+ * "完成上课后扣次；取消或缺席不扣次". A session from a refunded card is not given back.
+ */
+export function applyBookingStatus(
+  member: Member,
+  booking: Pick<Reservation, "benefit" | "cardId">,
+  from: Reservation["status"] | null,
+  to: Reservation["status"],
+): Member {
+  if (booking.benefit !== "扣次 1 次") return member;
+  const [availableFrom, heldFrom] = HOLD[holdOf(from)];
+  const [availableTo, heldTo] = HOLD[holdOf(to)];
+  const card = booking.cardId ? member.cards.find((item) => item.id === booking.cardId) : undefined;
+  const available = card?.refunded ? 0 : availableTo - availableFrom;
+  const held = heldTo - heldFrom;
+  if (!available && !held) return member;
+  return {
+    ...member,
+    privateRemaining: Math.max(0, member.privateRemaining + available),
+    frozen: Math.max(0, member.frozen + held),
+    cards: card && available
+      ? member.cards.map((item) => item.id === card.id ? { ...item, remainingSessions: Math.max(0, (item.remainingSessions ?? 0) + available) } : item)
+      : member.cards,
+  };
+}
+
+/** How a status change reads in the member's activity log. */
+export function bookingActivity(className: string, from: Reservation["status"], to: Reservation["status"], value?: number): string {
+  if (to === "已签到") return `${from === "未到" ? "补签到" : "签到"}：${className}${value ? `，扣 1 次，确认消课 ¥${Math.round(value).toLocaleString()}` : ""}`;
+  if (to === "已取消") return `取消预约：${className}`;
+  if (to === "未到") return `标记缺席：${className}`;
+  return `${from === "已签到" ? "撤销签到" : "恢复预约"}：${className}`;
 }

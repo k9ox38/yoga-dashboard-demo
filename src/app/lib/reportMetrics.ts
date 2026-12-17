@@ -192,9 +192,11 @@ export function prepaidByMember(members: Member[], packages: PackageProduct[], t
       let privateSessions = 0;
       let privateValue = 0;
       const privatePack = product(member.privatePackageId);
-      if (member.privateRemaining > 0 && !member.privateRefunded) {
-        privateSessions = member.privateRemaining;
-        if (privatePack?.sessions) privateValue = (privatePack.price / privatePack.sessions) * member.privateRemaining;
+      // Sessions held for a booking (预约冻结) are not used until 签到, so they still count.
+      const unused = member.privateRemaining + member.frozen;
+      if (unused > 0 && !member.privateRefunded) {
+        privateSessions = unused;
+        if (privatePack?.sessions) privateValue = (privatePack.price / privatePack.sessions) * unused;
       }
       let passValue = 0;
       let passDaysLeft: number | undefined;
@@ -226,7 +228,7 @@ export function prepaidByMember(members: Member[], packages: PackageProduct[], t
 }
 
 /**
- * Unearned balance still owed to members: remaining private sessions at the pack's unit price,
+ * Unearned balance still owed to members: unused private sessions (可用 + 预约冻结) at the pack's unit price,
  * plus the unused share of active passes (pending-activation passes count in full).
  */
 export function prepaidBalance(members: Member[], packages: PackageProduct[], today: string = localDate()): PrepaidBalance {

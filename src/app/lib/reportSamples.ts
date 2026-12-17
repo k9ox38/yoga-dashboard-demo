@@ -2,7 +2,8 @@ import type { ClassSession, ClassTemplate, Instructor, PackageProduct } from "..
 import { addDays, localDate, parseLocalDate } from "./dates";
 import type { DemoOrder, PayChannel } from "./demoCommerce";
 import type { UpcomingSession } from "./reportMetrics";
-import type { DayRange } from "./reportPeriods";
+import { rangeDays, type DayRange } from "./reportPeriods";
+import type { DayRecognition } from "./recognition";
 
 /* ─── Sample model ─────────────────────────────────────────────────────────────
  * The demo store has members, cards, the schedule, orders and reconciliation records, but no
@@ -16,6 +17,10 @@ import type { DayRange } from "./reportPeriods";
  * orders in 订单管理 instead, so the reports change when an order is added, paid or refunded.
  * The seeded orders for those months are generated from the same model (lib/demoCommerce),
  * so there is no step where the order data starts.
+ *
+ * 消课确认收入 from today (liveFrom) comes from members' cards and 签到 instead (lib/recognition),
+ * so checking a member in, or selling or refunding a pass, changes today's figure. The demo has no
+ * attendance before today, so earlier days stay on the model.
  *
  * Each day is worked out once and always gives the same figures, and a period is the sum of its
  * days. So any two periods compare fairly, a quarter is the sum of its months, and every table
@@ -199,6 +204,9 @@ export type SampleContext = {
   /** The order ledger (订单管理). Sales and refunds from `ledgerFrom` on come from these orders. */
   orders?: DemoOrder[];
   ledgerFrom?: string;
+  /** 消课确认收入 from this day on comes from `recognition` (members' cards and 签到). */
+  liveFrom?: string;
+  recognition?: (day: string) => DayRecognition;
 };
 
 export type SlotRow = {
@@ -260,6 +268,10 @@ export type PeriodFigures = {
   cash: number;
   /** 消课确认收入. */
   recognised: number;
+  /** The part of `recognised` taken from cards and 签到 (days from liveFrom); null when the period has none. */
+  recognisedLive: number | null;
+  /** Where 消课确认收入 comes from: all live, partly, or all from the sample model. */
+  recognisedSource: "live" | "mixed" | "sample";
   /** Sales by payment channel; adds up to `gross` and `orders`. */
   channels: ChannelRow[];
   /** Where sales and refunds come from: all from orders, partly, or all from the sample model. */
@@ -345,6 +357,15 @@ export function createSampleModel(context: SampleContext): SampleModel {
     }
   }
   const fromLedger = (day: string) => ledgerFrom != null && day >= ledgerFrom;
+  const live = new Map<string, DayRecognition>();
+  const liveOn = (day: string): DayRecognition | undefined => {
+    if (!context.recognition || context.liveFrom == null || day < context.liveFrom) return undefined;
+    const cached = live.get(day);
+    if (cached) return cached;
+    const value = context.recognition(day);
+    live.set(day, value);
+    return value;
+  };
 
   const dayRecord = (day: string): DayRecord => {
     const cached = days.get(day);
@@ -409,8 +430,11 @@ export function createSampleModel(context: SampleContext): SampleModel {
     const perSlot = new Map<number, { sessions: number; attended: number; absent: number; cancelled: number; byDay: Array<{ held: number; attended: number }> }>();
     for (const slot of inScope) perSlot.set(slot.index, { sessions: 0, attended: 0, absent: 0, cancelled: 0, byDay: Array.from({ length: 7 }, () => ({ held: 0, attended: 0 })) });
     const privateByCoach: Record<string, PrivateFigures> = Object.fromEntries(privateCoaches.map((name) => [name, { sessions: 0, absent: 0, cancelled: 0 }]));
-    let allPrivateSessions = 0;
+    let samplePrivateSessions = 0;
     let recognisedGroup = 0;
+    let liveGroup = 0;
+    let livePrivate = 0;
+    let liveDays = 0;
     const typeOf = (packageId: string) => (packages.find((item) => item.id === packageId)?.scope === "private" ? "private" : "group");
     const inType = (packageId: string) => (typeOf(packageId) === "private" ? showPrivateSales : showGroupSales);
     const sold: Record<string, { name: string; orders: number; amount: number }> = {};
@@ -438,8 +462,9 @@ export function createSampleModel(context: SampleContext): SampleModel {
         totals.byDay[record.weekday].held += 1;
         totals.byDay[record.weekday].attended += item.attended;
       }
+      const liveDay = liveOn(day);
       for (const item of record.privateSessions) {
-        allPrivateSessions += item.sessions;
+        if (!liveDay) samplePrivateSessions += item.sessions;
         const own = privateByCoach[item.coach];
         if (!own) continue;
         own.sessions += item.sessions;
@@ -465,7 +490,13 @@ export function createSampleModel(context: SampleContext): SampleModel {
         }
         if (showGroupSales && refundProduct) refund += record.refunds * refundProduct.price;
       }
-      recognisedGroup += record.recognisedGroup;
+      if (liveDay) {
+        liveDays += 1;
+        liveGroup += liveDay.passes.amount + liveDay.groupPacks.amount;
+        livePrivate += liveDay.privateClasses.amount;
+      } else {
+        recognisedGroup += record.recognisedGroup;
+      }
       record.renewals.forEach((line, index) => {
         renewals[index].due += line.due;
         renewals[index].renewed += line.renewed;
@@ -517,7 +548,9 @@ export function createSampleModel(context: SampleContext): SampleModel {
       .filter(([, row]) => row.orders > 0)
       .map(([channel, row]) => ({ channel, orders: row.orders, amount: row.amount, share: gross ? Math.round((row.amount / gross) * 100) : 0 }))
       .sort((a, b) => b.amount - a.amount);
-    const recognised = Math.round((showGroupSales ? recognisedGroup : 0) + (showPrivateSales ? allPrivateSessions * privateUnitPrice : 0));
+    const liveRecognised = (showGroupSales ? liveGroup : 0) + (showPrivateSales ? livePrivate : 0);
+    const recognised = Math.round((showGroupSales ? recognisedGroup : 0) + (showPrivateSales ? samplePrivateSessions * privateUnitPrice : 0) + liveRecognised);
+    const totalDays = rangeDays(range);
     const renewalRows = renewals.filter((line) => (line.type === "group" ? showGroupSales : showPrivateSales));
     const due = sum(renewalRows.map((line) => line.due));
 
@@ -541,6 +574,8 @@ export function createSampleModel(context: SampleContext): SampleModel {
       refund,
       cash: gross - refund,
       recognised,
+      recognisedLive: liveDays ? Math.round(liveRecognised) : null,
+      recognisedSource: liveDays === totalDays ? "live" : liveDays ? "mixed" : "sample",
       channels,
       salesSource: ledgerDays && sampleDays ? "mixed" : ledgerDays ? "orders" : "sample",
       renewals: renewalRows,

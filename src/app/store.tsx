@@ -21,7 +21,7 @@ import {
 import { addDays, localDate, localDateTime } from "./lib/dates";
 import { computeMonthlyStatus, isMonthlyBookable } from "./lib/cardStatus";
 import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoReconRecord, type PayChannel } from "./lib/demoCommerce";
-import { cardForOrder, grantCard, memberActivity, refundCard, withOrderCards } from "./lib/memberCards";
+import { applyBookingStatus, bookingActivity, cardForOrder, chargeForBooking, grantCard, memberActivity, refundCard, withOrderCards } from "./lib/memberCards";
 
 type ModalState =
   | { kind: "none" }
@@ -305,28 +305,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         };
       })),
     addReservation: (reservation) => {
-      setReservations((prev) => [reservation, ...prev]);
-      setMembers((prev) => prev.map((member) => {
-        if (member.id !== reservation.memberId) return member;
-        const chargedCardId = reservation.benefit === "扣次 1 次"
-          ? member.cards.find((card) => card.packageId === member.privatePackageId && !card.refunded && (card.remainingSessions ?? 0) > 0)?.id
-          : undefined;
-        return {
-          ...member,
-          privateRemaining: reservation.benefit === "扣次 1 次" ? Math.max(0, member.privateRemaining - 1) : member.privateRemaining,
-          cards: chargedCardId ? member.cards.map((card) => card.id === chargedCardId ? { ...card, remainingSessions: Math.max(0, (card.remainingSessions ?? 0) - 1) } : card) : member.cards,
-          activities: [createActivity({ description: `代约课程：${reservation.className}`, actor: "管理员" }), ...member.activities],
-        };
-      }));
+      // A 扣次 booking holds a session from the member's private pack until 签到.
+      const member = members.find((item) => item.id === reservation.memberId);
+      const charge = reservation.benefit === "扣次 1 次" && member ? chargeForBooking(member, packages) : undefined;
+      const booking = charge ? { ...reservation, cardId: charge.cardId, chargeValue: charge.value } : reservation;
+      setReservations((prev) => [booking, ...prev]);
+      setMembers((prev) => prev.map((item) => item.id === booking.memberId ? {
+        ...applyBookingStatus(item, booking, null, booking.status),
+        activities: [createActivity({ description: `代约课程：${booking.className}`, actor: "管理员" }), ...item.activities],
+      } : item));
     },
     updateReservationStatus: (id, status) => {
       const target = reservations.find((reservation) => reservation.id === id);
-      if (target && status === "已取消" && target.status !== "已取消") {
-        setMembers((current) => current.map((member) => member.id === target.memberId ? {
-          ...member,
-          activities: [createActivity({ description: `取消预约：${target.className}`, actor: "管理员" }), ...member.activities],
-        } : member));
-      }
+      if (!target || target.status === status) return;
+      setMembers((current) => current.map((member) => member.id === target.memberId ? {
+        ...applyBookingStatus(member, target, target.status, status),
+        activities: [createActivity({ description: bookingActivity(target.className, target.status, status, target.chargeValue), actor: "管理员" }), ...member.activities],
+      } : member));
       setReservations((prev) => prev.map((reservation) => reservation.id === id ? { ...reservation, status } : reservation));
     },
   };

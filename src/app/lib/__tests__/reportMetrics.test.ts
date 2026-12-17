@@ -60,9 +60,9 @@ describe("member-derived report data agrees with the member seed", () => {
     expect(recentlyActiveMembers(members, today).length + risk.length).toBeLessThanOrEqual(members.length);
   });
 
-  it("prepaid balance counts every remaining private session", () => {
+  it("prepaid balance counts every unused private session, booked ones included", () => {
     const balance = prepaidBalance(members, packageProducts, today);
-    expect(balance.privateSessions).toBe(members.reduce((sum, member) => sum + member.privateRemaining, 0));
+    expect(balance.privateSessions).toBe(members.reduce((sum, member) => sum + member.privateRemaining + member.frozen, 0));
     expect(balance.total).toBe(balance.privateValue + balance.passValue);
     expect(balance.total).toBeGreaterThan(0);
   });

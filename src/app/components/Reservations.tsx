@@ -62,7 +62,11 @@ export function Reservations() {
     updateReservationStatus(id, status);
     setAudit((previous) => ({ ...previous, [id]: `${status === "已取消" ? "管理员取消预约" : "管理员签到"} · ${new Date().toLocaleString("zh-CN", { hour12: false })}` }));
     setCancelId(null);
-    setNotice(status === "已取消" ? "预约已取消，操作记录已保留（当前页面）。" : "签到成功，预约状态已更新。 ");
+    const booking = reservations.find((item) => item.id === id);
+    const charged = booking?.benefit === "扣次 1 次";
+    setNotice(status === "已取消"
+      ? `预约已取消${charged ? "，冻结的 1 次已退回会员" : ""}，操作记录已保留（当前页面）。`
+      : `签到成功${charged ? `，已扣 1 次，确认消课收入 ¥${Math.round(booking?.chargeValue ?? 0).toLocaleString()}` : "，预约状态已更新"}。`);
   };
   const createBooking = (event: FormEvent) => {
     event.preventDefault();

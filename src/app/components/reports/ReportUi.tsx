@@ -75,7 +75,8 @@ export function seriesKpi(series: PeriodSeries, label: string, pick: (figures: P
   const now = pick(series.now);
   if (now == null) return { label, value: "—", previous: empty };
   const prev = pick(series.prev);
-  const extra = note ? ` · ${note(series.now)}` : "";
+  const noteText = note?.(series.now);
+  const extra = noteText ? ` · ${noteText}` : "";
   const diff = prev == null ? undefined
     : change === "pt" ? ptChange(now, prev, higherIsGood)
     : change === "yuan" ? yuanChange(now, prev, higherIsGood)
@@ -89,6 +90,10 @@ export function seriesKpi(series: PeriodSeries, label: string, pick: (figures: P
     live: live?.(series.now),
   };
 }
+
+/** Under 消课确认收入 when the period includes today: how much of it is live (cards and 签到). */
+export const liveRecognisedNote = (figures: PeriodFigures) =>
+  figures.recognisedLive == null || figures.recognisedSource === "live" ? "" : `含今日实时 ${yuan(figures.recognisedLive)}`;
 
 /** Y axis for amounts in yuan: 0 up to a round number above `max`, with at most five steps. */
 export function yuanAxis(max: number) {
