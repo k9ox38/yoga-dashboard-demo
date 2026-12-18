@@ -24,6 +24,7 @@ import { localDate } from "../lib/dates";
 import { computeMonthlyStatus } from "../lib/cardStatus";
 import { MemberCardDrawer, type MemberPackagePreset } from "./MemberCardDrawer";
 import { SelectMenu } from "./SelectMenu";
+import { MemberPurchases } from "./MemberPurchases";
 
 type MemberRecord = Member;
 type ReservationRow = {
@@ -90,20 +91,24 @@ function StatusPill({ status }: { status: Member["monthlyStatus"] }) {
   return <span className={`inline-flex rounded-lg px-3 py-1 text-xs font-medium ${styles[status]}`}>{status}</span>;
 }
 
-function MemberDetail({ member, bookings, notice, onBack, onEdit, onCard, onBook }: {
+const DETAIL_TABS = ["预约记录", "购卡记录", "权益流水", "操作记录"];
+
+function MemberDetail({ member, bookings, notice, initialTab, onBack, onEdit, onCard, onBook }: {
   member: MemberRecord;
   bookings: ReservationRow[];
   notice: string;
+  /** The tab to open on, such as 购卡记录 when arriving from an order. */
+  initialTab?: string;
   onBack: () => void;
   onEdit: () => void;
   onCard: (preset?: MemberPackagePreset) => void;
   onBook: () => void;
 }) {
-  const [activeTab, setActiveTab] = useState("预约记录");
+  const [activeTab, setActiveTab] = useState(initialTab && DETAIL_TABS.includes(initialTab) ? initialTab : "预约记录");
   const [reservationStatus, setReservationStatus] = useState("全部状态");
   const [reservationPage, setReservationPage] = useState(1);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const tabs = ["预约记录", "购卡记录", "权益流水", "操作记录"];
+  const tabs = DETAIL_TABS;
   const filteredBookings = bookings.filter((item) => reservationStatus === "全部状态" || item.status === reservationStatus);
   const reservationPageSize = 3;
   const reservationPages = Math.max(1, Math.ceil(filteredBookings.length / reservationPageSize));
@@ -118,8 +123,8 @@ function MemberDetail({ member, bookings, notice, onBack, onEdit, onCard, onBook
         <div className="flex flex-wrap gap-3"><Button variant="outline" className="h-11 rounded-lg border-slate-300 px-5" onClick={onEdit}><Pencil />编辑资料</Button><Button variant="outline" className="h-11 rounded-lg border-slate-300 px-5" onClick={onBook}><CalendarDays />代约课程</Button><Button className={primaryButtonClass} onClick={() => onCard()}><Plus />办理购卡</Button></div>
       </section>
       {notice && <div role="status" className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"><CheckCircle2 className="size-4" />{notice}</div>}
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,2.2fr)_minmax(280px,0.95fr)]">
-        <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2.2fr)_minmax(280px,0.95fr)]">
+        <div className="min-w-0 space-y-4">
           <div className="grid gap-4 md:grid-cols-2">
             <section className={`${cardClass} p-5`}>
               <div className="flex items-center gap-4"><div className="flex size-14 items-center justify-center rounded-full bg-booking-soft text-emerald-700"><CalendarDays className="size-7" /></div><div className="text-lg font-semibold text-slate-900">小班课月卡</div><StatusPill status={member.monthlyStatus} />{member.monthlyFrozen && <span className="rounded-full bg-blue-50 px-3 py-1 text-xs text-blue-700">已冻结</span>}</div>
@@ -134,7 +139,7 @@ function MemberDetail({ member, bookings, notice, onBack, onEdit, onCard, onBook
             </section>
           </div>
           <section className={`${cardClass} overflow-hidden`}>
-            <div className="flex gap-7 border-b border-slate-100 px-5">{tabs.map((tab) => <Button key={tab} variant="ghost" onClick={() => setActiveTab(tab)} className={`h-14 rounded-none border-b-[3px] px-1 hover:bg-transparent ${activeTab === tab ? "border-emerald-600 font-semibold text-emerald-700" : "border-transparent text-slate-600"}`}>{tab}</Button>)}</div>
+            <div className="flex gap-5 overflow-x-auto border-b border-slate-100 px-5 sm:gap-7">{tabs.map((tab) => <Button key={tab} variant="ghost" onClick={() => setActiveTab(tab)} className={`h-14 shrink-0 rounded-none border-b-[3px] px-1 hover:bg-transparent ${activeTab === tab ? "border-emerald-600 font-semibold text-emerald-700" : "border-transparent text-slate-600"}`}>{tab}</Button>)}</div>
             {activeTab === "预约记录" ? <>
               <div className="px-5 py-3"><SimpleSelect value={reservationStatus} onChange={(value) => { setReservationStatus(value); setReservationPage(1); }} options={["全部状态", "已预约", "已完成"]} ariaLabel="预约状态" className="w-40" /></div>
               <div className="overflow-x-auto px-5"><table className="w-full min-w-[680px] text-left text-sm"><thead className="bg-slate-50 text-slate-600"><tr>{["课程", "上课时间", "预约状态", "权益处理", "操作"].map((item) => <th key={item} className="px-4 py-3 font-medium">{item}</th>)}</tr></thead>
@@ -144,7 +149,7 @@ function MemberDetail({ member, bookings, notice, onBack, onEdit, onCard, onBook
                 </Fragment>)}</tbody>
               </table></div>
               <div className="flex items-center justify-between px-5 py-4 text-sm text-slate-500"><span>共 {filteredBookings.length} 条记录</span><div className="flex gap-2"><Button size="icon" variant="outline" className="size-8" disabled={currentReservationPage === 1} onClick={() => setReservationPage(currentReservationPage - 1)}><ChevronLeft /></Button>{Array.from({ length: reservationPages }, (_, index) => index + 1).map((number) => <Button key={number} size="icon" variant={number === currentReservationPage ? "default" : "outline"} className={`size-8 ${number === currentReservationPage ? "bg-emerald-600 text-white" : ""}`} onClick={() => setReservationPage(number)}>{number}</Button>)}<Button size="icon" variant="outline" className="size-8" disabled={currentReservationPage === reservationPages} onClick={() => setReservationPage(currentReservationPage + 1)}><ChevronRight /></Button></div></div>
-            </> : <div className="py-16 text-center text-sm text-slate-500">{activeTab}暂无更多记录</div>}
+            </> : activeTab === "购卡记录" ? <MemberPurchases member={member} onCard={() => onCard()} /> : <div className="py-16 text-center text-sm text-slate-500">{activeTab}暂无更多记录</div>}
           </section>
         </div>
         <div className="space-y-4">
@@ -194,6 +199,7 @@ export function Members() {
     [storeMembers, todayKey],
   );
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<string | undefined>();
   const [drawer, setDrawer] = useState<DrawerState>(null);
   const [notice, setNotice] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -205,11 +211,11 @@ export function Members() {
   const [pageSize, setPageSize] = useState(10);
 
   useEffect(() => {
-    const memberId = (location.state as { memberId?: string } | null)?.memberId;
-    if (memberId) {
-      setSelectedMemberId(memberId);
-      setNotice("");
-    }
+    // Arriving with a member opens their page; any other visit (the sidebar's 会员 link) shows the list.
+    const state = location.state as { memberId?: string; tab?: string } | null;
+    setSelectedMemberId(state?.memberId ?? null);
+    setDetailTab(state?.tab);
+    setNotice("");
   }, [location.key, location.state]);
 
   const filtered = useMemo(() => members.filter((member) => {
@@ -284,7 +290,7 @@ export function Members() {
 
   if (selectedMember) {
     return <>
-      <MemberDetail member={selectedMember} bookings={memberBookings} notice={notice} onBack={() => { setSelectedMemberId(null); setNotice(""); }} onEdit={() => setDrawer({ type: "edit", memberId: selectedMember.id })} onCard={(preset) => setDrawer({ type: "card", memberId: selectedMember.id, preset })} onBook={() => setDrawer({ type: "book", memberId: selectedMember.id })} />
+      <MemberDetail key={`${selectedMember.id}|${detailTab ?? ""}|${location.key}`} member={selectedMember} bookings={memberBookings} notice={notice} initialTab={detailTab} onBack={() => { setSelectedMemberId(null); setDetailTab(undefined); setNotice(""); }} onEdit={() => setDrawer({ type: "edit", memberId: selectedMember.id })} onCard={(preset) => setDrawer({ type: "card", memberId: selectedMember.id, preset })} onBook={() => setDrawer({ type: "book", memberId: selectedMember.id })} />
       {drawer?.type === "card" && drawerMember && <MemberCardDrawer member={drawerMember} preset={drawer.preset} onClose={() => setDrawer(null)} onSuccess={setNotice} />}
       {drawer?.type === "edit" && drawerMember && <EditDrawer member={drawerMember} onClose={() => setDrawer(null)} onConfirm={(changes) => confirmEdit(drawerMember.id, changes)} />}
       {drawer?.type === "book" && drawerMember && <BookingDrawer member={drawerMember} sessions={sessions} templates={templates} onClose={() => setDrawer(null)} onConfirm={(sessionId) => confirmBooking(drawerMember.id, sessionId)} onGoCard={() => setDrawer({ type: "card", memberId: drawerMember.id })} />}

@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { Search, RefreshCw, Plus, X, ChevronRight, AlertCircle, CheckCircle2, Clock } from "lucide-react";
 import { useStore } from "../store-context";
 import { localDate, localDateTime } from "../lib/dates";
@@ -6,6 +7,7 @@ import type { DemoOrder, OrderStatus, PayChannel } from "../lib/demoCommerce";
 import { cardBalanceText, cardForOrder } from "../lib/memberCards";
 import { DateRangePicker } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
+import { ORDER_STATUS_BADGE } from "./orderStatus";
 
 /* ─── Types ──────────────────────────────────────── */
 
@@ -22,14 +24,7 @@ type ModalState =
 
 /* ─── Style maps ─────────────────────────────────── */
 
-const statusBadge: Record<OrderStatus, string> = {
-  "待支付":   "bg-amber-50 text-amber-700 border border-amber-200",
-  "已支付":   "bg-emerald-50 text-emerald-700 border border-emerald-200",
-  "退款中":   "bg-sky-50 text-sky-700 border border-sky-200",
-  "已退款":   "bg-stone-100 text-stone-500 border border-stone-200",
-  "支付失败": "bg-rose-50 text-rose-600 border border-rose-200",
-  "已关闭":   "bg-stone-100 text-stone-400 border border-stone-200",
-};
+const statusBadge = ORDER_STATUS_BADGE;
 
 /* ─── Main component ─────────────────────────────── */
 
@@ -45,6 +40,14 @@ export function Orders() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo]     = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  // Another page (a member's 购卡记录) can open an order's detail by passing its id.
+  useEffect(() => {
+    const orderId = (location.state as { orderId?: string } | null)?.orderId;
+    if (orderId) setSelectedId(orderId);
+  }, [location.key, location.state]);
 
   const filtered = useMemo(() => orders.filter((o) => {
     if (search && !o.orderNo.includes(search) && !o.userName.includes(search)) return false;
@@ -205,7 +208,7 @@ export function Orders() {
       </div>
 
       {/* Modals */}
-      {selectedOrder && <OrderDetailDrawer order={selectedOrder} onClose={() => setSelectedId(null)} onAction={(action) => { if (action === "pay") setModal({ kind: "confirm_pay", order: selectedOrder }); else if (action === "refund") setModal({ kind: "refund", order: selectedOrder }); else if (action === "confirm_refund") setModal({ kind: "confirm_refund", order: selectedOrder }); else setModal({ kind: "close_order", order: selectedOrder }); }} />}
+      {selectedOrder && <OrderDetailDrawer order={selectedOrder} onClose={() => setSelectedId(null)} onOpenMember={members.some((member) => member.id === selectedOrder.memberId) ? () => navigate("/members", { state: { memberId: selectedOrder.memberId, tab: "购卡记录" } }) : undefined} onAction={(action) => { if (action === "pay") setModal({ kind: "confirm_pay", order: selectedOrder }); else if (action === "refund") setModal({ kind: "refund", order: selectedOrder }); else if (action === "confirm_refund") setModal({ kind: "confirm_refund", order: selectedOrder }); else setModal({ kind: "close_order", order: selectedOrder }); }} />}
       {modal.kind === "offline"        && <OfflineOrderModal members={memberOptions} packages={packageOptions} onClose={() => setModal({ kind: "none" })} onSubmit={submitOffline} />}
       {modal.kind === "confirm_pay"    && <ConfirmModal title="确认支付" desc={`确认将订单 ${modal.order.orderNo} 标记为「已支付」？\n实付金额 ¥${modal.order.actualAmount.toLocaleString()}。\n${cardNote(modal.order, "pay")}`} confirmLabel="确认已支付" confirmCls="bg-emerald-600 hover:bg-emerald-700 text-white" onClose={() => setModal({ kind: "none" })} onConfirm={() => confirmPay(modal.order)} />}
       {modal.kind === "refund"         && <RefundModal order={modal.order} cardNote={cardNote(modal.order, "refund_request")} onClose={() => setModal({ kind: "none" })} onSubmit={(amount, reason) => submitRefund(modal.order, amount, reason)} />}
@@ -217,9 +220,11 @@ export function Orders() {
 
 /* ─── Order detail drawer ────────────────────────── */
 
-function OrderDetailDrawer({ order: o, onClose, onAction }: {
+function OrderDetailDrawer({ order: o, onClose, onAction, onOpenMember }: {
   order: Order; onClose: () => void;
   onAction: (a: "pay" | "refund" | "confirm_refund" | "close") => void;
+  /** Opens the buyer's member page; absent when the order has no member. */
+  onOpenMember?: () => void;
 }) {
   useEffect(() => {
     const handle = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
@@ -234,7 +239,7 @@ function OrderDetailDrawer({ order: o, onClose, onAction }: {
           <button onClick={onClose} className="flex size-8 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100" aria-label="关闭"><X className="size-4" /></button>
         </div>
         <div className="flex-1 space-y-6 overflow-y-auto p-6">
-          <section><div className="text-xs text-[#6B7280]">用户</div><div className="mt-2 text-sm font-medium text-stone-900">{o.userName}</div><div className="mt-1 text-xs text-[#6B7280]">{o.userPhone}</div></section>
+          <section><div className="text-xs text-[#6B7280]">用户</div><div className="mt-2 flex items-center justify-between gap-3"><div><div className="text-sm font-medium text-stone-900">{o.userName}</div><div className="mt-1 text-xs text-[#6B7280]">{o.userPhone}</div></div>{onOpenMember && <button onClick={onOpenMember} className="inline-flex items-center gap-0.5 text-xs text-emerald-700 hover:underline">查看会员<ChevronRight className="size-3.5" /></button>}</div></section>
           <section><div className="text-xs text-[#6B7280]">套餐</div><div className="mt-2 text-sm font-medium text-stone-900">{o.packageName}</div><div className="mt-1 font-mono text-xs text-[#6B7280]">{o.packageCode}</div></section>
           <section className="rounded-xl bg-stone-50 p-4"><div className="space-y-3 text-sm"><AmountRow label="原价" value={`¥${o.totalAmount.toLocaleString()}`} /><AmountRow label="积分抵扣" value={o.pointsDeduction ? `-¥${o.pointsDeduction.toLocaleString()}` : "—"} /><div className="border-t border-stone-200 pt-3"><AmountRow label="实付金额" value={`¥${o.actualAmount.toLocaleString()}`} bold /></div></div></section>
           <section><div className="text-xs text-[#6B7280]">支付渠道</div><div className="mt-2 text-sm text-stone-800">{o.payChannel}</div></section>

@@ -144,6 +144,40 @@ function buyersOf(product: PackageProduct): Member[] {
   return fit.length ? fit : members;
 }
 
+/** A 月卡/季卡 renewal is bought up to this many days before the term it pays for starts. */
+const RENEWAL_LEAD_DAYS = 30;
+
+/** One term of a member's pass: the purchase that paid for it is one sale in the order ledger. */
+type PassTerm = { memberId: string; start: string };
+
+/**
+ * The pass terms a sale since `from` could have paid for, soonest first: each term of a holder's
+ * card that starts on or after `from`, and for a card bought but not yet activated, the purchase
+ * itself (so any sale in the last month can be it).
+ */
+function passTerms(product: PackageProduct, from: string, todayKey: string): PassTerm[] {
+  const days = product.validDays ?? 0;
+  const terms: PassTerm[] = [];
+  for (const member of members) {
+    if (!days || member.monthlyPackageId !== product.id || member.monthlyRefunded) continue;
+    if (!member.monthlyActivatedAt || !member.expiry) {
+      terms.push({ memberId: member.id, start: todayKey });
+      continue;
+    }
+    for (let start = addDays(member.expiry, 1 - days); start >= from && start >= member.monthlyActivatedAt; start = addDays(start, -days)) {
+      terms.push({ memberId: member.id, start });
+    }
+  }
+  return terms.sort((a, b) => a.start.localeCompare(b.start));
+}
+
+/** Takes the soonest open term that a sale on `day` could have paid for. */
+function claimTerm(terms: PassTerm[], day: string, fits: (term: PassTerm) => boolean = () => true): PassTerm | undefined {
+  const latest = addDays(day, RENEWAL_LEAD_DAYS);
+  const index = terms.findIndex((term) => term.start >= day && term.start <= latest && fits(term));
+  return index >= 0 ? terms.splice(index, 1)[0] : undefined;
+}
+
 function channelFor(key: string): PayChannel {
   let roll = stableRandom(`${key}|channel`);
   for (const item of SAMPLE_CHANNEL_SHARES) {
@@ -158,6 +192,9 @@ function channelFor(key: string): PayChannel {
  * monthly plan as the report's sample history, so sales do not jump where the ledger starts.
  * Each hand-written order takes the place of a planned sale of the same package in the same
  * month (and a hand-written refund the place of a planned refund), so monthly totals keep to the plan.
+ * A 月卡/季卡 sale goes to a holder whose card has a term starting within a month after it, so a
+ * member's 购卡记录 matches their card; a sale no term is left for goes to the holder who has bought
+ * that pass least often.
  */
 function routineOrders(specials: DemoOrder[], today: Date): DemoOrder[] {
   const todayKey = localDate(today);
@@ -194,9 +231,9 @@ function routineOrders(specials: DemoOrder[], today: Date): DemoOrder[] {
     const minutes = Math.floor(stableRandom(key) * hours * 60);
     return `${pad(from + Math.floor(minutes / 60))}:${pad(minutes % 60)}:${pad(Math.floor(stableRandom(`${key}|s`) * 60))}`;
   };
-  const order = (id: string, day: string, product: PackageProduct, key: string): DemoOrder => {
+  const order = (id: string, day: string, product: PackageProduct, key: string, buyer?: Member): DemoOrder => {
     const buyers = buyersOf(product);
-    const member = buyers[Math.floor(stableRandom(`${key}|member`) * buyers.length)];
+    const member = buyer ?? buyers[Math.floor(stableRandom(`${key}|member`) * buyers.length)];
     const channel = channelFor(key);
     const pointsDeduction = stableRandom(`${key}|points`) < 0.2 ? 50 : 0;
     const actualAmount = product.price - pointsDeduction;
@@ -240,9 +277,39 @@ function routineOrders(specials: DemoOrder[], today: Date): DemoOrder[] {
       refundReason: REFUND_REASONS[Math.floor(stableRandom(`${item.key}|reason`) * REFUND_REASONS.length)],
     });
   }
-  for (const sale of sales.filter((entry) => inLedger(entry.day))) {
+  const ledgerSales = sales.filter((entry) => inLedger(entry.day));
+  // Pass buyers: the hand-written sales claim their member's term first, then the rest in date order.
+  const buyerOf = new Map<string, Member>();
+  for (const product of packageProducts.filter((item) => item.type === "pass")) {
+    const terms = passTerms(product, from, todayKey);
+    for (const special of specials) {
+      if (special.packageId === product.id && special.status === "已支付") {
+        claimTerm(terms, (special.paidAt ?? special.createdAt).slice(0, 10), (term) => term.memberId === special.memberId);
+      }
+    }
+    const bought = new Map<string, number>();
+    const record = (member: Member) => bought.set(member.id, (bought.get(member.id) ?? 0) + 1);
+    // Hand-written orders count too, an unpaid one included: that member is already buying this pass.
+    specials.filter((special) => special.packageId === product.id && (SOLD_STATUSES.includes(special.status) || special.status === "待支付")).forEach((special) => record(findMember(special.memberId)));
+    const productSales = ledgerSales.filter((sale) => sale.packageId === product.id).sort((a, b) => a.day.localeCompare(b.day));
+    const unmatched: typeof productSales = [];
+    for (const sale of productSales) {
+      const term = claimTerm(terms, sale.day);
+      if (!term) { unmatched.push(sale); continue; }
+      const member = findMember(term.memberId);
+      buyerOf.set(sale.key, member);
+      record(member);
+    }
+    // A sale no term is left for goes to the holder who has bought this pass least often.
+    for (const sale of unmatched) {
+      const holders = buyersOf(product).map((member) => ({ member, count: bought.get(member.id) ?? 0, tie: stableRandom(`${sale.key}|member|${member.id}`) }));
+      const pick = holders.sort((a, b) => a.count - b.count || a.tie - b.tie)[0]?.member;
+      if (pick) { buyerOf.set(sale.key, pick); record(pick); }
+    }
+  }
+  for (const sale of ledgerSales) {
     const product = packageProducts.find((item) => item.id === sale.packageId);
-    if (product) out.push(order(`g${pad(out.length + 1, 3)}`, sale.day, product, sale.key));
+    if (product) out.push(order(`g${pad(out.length + 1, 3)}`, sale.day, product, sale.key, buyerOf.get(sale.key)));
   }
   return out;
 }

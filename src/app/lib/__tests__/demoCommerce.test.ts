@@ -9,7 +9,8 @@ import {
   paidRevenueTotal,
 } from "../demoCommerce";
 import { computeMonthlyStatus } from "../cardStatus";
-import { localDate, recentMonthKeys } from "../dates";
+import { addDays, localDate, recentMonthKeys } from "../dates";
+import { ledgerStart } from "../reportSamples";
 
 describe("demo commerce coherence", () => {
   it("orders reference real members and package codes", () => {
@@ -88,6 +89,42 @@ describe("member seed status agreement", () => {
       const pass = member.cards.find((card) => card.packageId === member.monthlyPackageId);
       if (pass?.expireAt) {
         expect(member.expiry).toBe(pass.expireAt);
+      }
+    }
+  });
+});
+
+describe("who bought each pass", () => {
+  // Seed members are dated from the real today, so the ledger is built for it too.
+  const today = localDate();
+  const orders = buildDemoOrders();
+  const from = ledgerStart(today);
+  /** How many terms of the member's pass start inside the ledger (a not-yet-activated pass is one purchase). */
+  const termsInLedger = (member: (typeof members)[number]) => {
+    const days = packageProducts.find((p) => p.id === member.monthlyPackageId)?.validDays ?? 0;
+    if (!member.monthlyActivatedAt || !member.expiry) return 1;
+    let count = 0;
+    for (let start = addDays(member.expiry, 1 - days); start >= from && start >= member.monthlyActivatedAt; start = addDays(start, -days)) count += 1;
+    return count;
+  };
+
+  it("only members holding a pass buy it", () => {
+    for (const order of orders.filter((item) => ["p4", "p5"].includes(item.packageId))) {
+      expect(members.find((m) => m.id === order.memberId)?.monthlyPackageId, order.orderNo).toBe(order.packageId);
+    }
+  });
+
+  it("no holder has bought more passes since the ledger began than their card has terms, but one", () => {
+    for (const member of members.filter((m) => m.monthlyPackageId)) {
+      const bought = orders.filter((item) => item.memberId === member.id && item.packageId === member.monthlyPackageId && item.status === "已支付");
+      expect(bought.length, `${member.name} 的${member.monthlyPackageId}`).toBeLessThanOrEqual(termsInLedger(member) + 1);
+    }
+  });
+
+  it("a not-yet-activated pass was bought within the last month", () => {
+    for (const member of members.filter((m) => m.monthlyPackageId && !m.monthlyActivatedAt)) {
+      for (const order of orders.filter((item) => item.memberId === member.id && item.packageId === member.monthlyPackageId && item.status === "已支付")) {
+        expect(order.paidAt!.slice(0, 10) >= addDays(today, -30), member.name).toBe(true);
       }
     }
   });

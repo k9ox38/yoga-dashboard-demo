@@ -134,7 +134,8 @@ const SOLD = new Set<DemoOrder["status"]>(["已支付", "退款中", "已退款"
 /**
  * Seeds the group class-pack cards that the demo's paid class-pack orders bought, linked to their
  * orders. (Passes and private packs are already on the seed members.) About one class a week has
- * been used since purchase; a refunded order's card is already refunded.
+ * been used since purchase; a refunded order's card is already refunded. A pass bought but not yet
+ * activated is linked to, and dated by, the order that bought it.
  */
 export function withOrderCards(members: Member[], orders: DemoOrder[], packages: PackageProduct[], today: string): Member[] {
   const cardsByMember = new Map<string, MemberCard[]>();
@@ -160,9 +161,23 @@ export function withOrderCards(members: Member[], orders: DemoOrder[], packages:
     };
     cardsByMember.set(order.memberId, [...(cardsByMember.get(order.memberId) ?? []), card]);
   }
+  // A pass bought but not yet activated was bought by the member's latest paid order for it.
+  const pendingPassOrder = new Map<string, DemoOrder>();
+  for (const order of orders) {
+    if (order.status !== "已支付" || !order.paidAt || packages.find((item) => item.id === order.packageId)?.type !== "pass") continue;
+    const previous = pendingPassOrder.get(order.memberId);
+    if (!previous || order.paidAt > (previous.paidAt ?? "")) pendingPassOrder.set(order.memberId, order);
+  }
   return members.map((member) => {
-    const extra = cardsByMember.get(member.id);
-    return extra ? { ...member, cards: [...member.cards, ...extra] } : member;
+    const extra = cardsByMember.get(member.id) ?? [];
+    const order = pendingPassOrder.get(member.id);
+    const pending = order && !member.monthlyActivatedAt && member.monthlyPackageId === order.packageId
+      ? member.cards.find((card) => card.packageId === order.packageId && !card.activatedAt && !card.refunded && !card.orderId)
+      : undefined;
+    if (!extra.length && !pending) return member;
+    const day = order?.paidAt?.slice(0, 10);
+    const cards = member.cards.map((card) => card === pending && order && day ? { ...card, orderId: order.id, purchasedAt: day } : card);
+    return { ...member, ...(pending && day ? { monthlyPurchasedAt: day } : {}), cards: [...cards, ...extra] };
   });
 }
 

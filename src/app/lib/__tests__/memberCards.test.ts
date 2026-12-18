@@ -99,12 +99,39 @@ describe("seed class-pack cards", () => {
       expect(cards[0].refunded).toBe(item.status === "已退款");
       expect(cards[0].remainingSessions).toBeGreaterThan(0);
     }
-    expect(seeded.flatMap((m) => m.cards).filter((card) => card.orderId)).toHaveLength(packOrders.length);
+    const packCards = seeded.flatMap((m) => m.cards).filter((card) => card.orderId && ["p1", "p2", "p3"].includes(card.packageId));
+    expect(packCards).toHaveLength(packOrders.length);
+  });
+
+  it("date a pass bought but not yet activated by the order that bought it", () => {
+    const pending = members.filter((m) => m.monthlyPackageId && !m.monthlyActivatedAt);
+    expect(pending.length).toBeGreaterThan(0);
+    let linked = 0;
+    for (const before of pending) {
+      const after = seeded.find((m) => m.id === before.id)!;
+      const card = after.cards.find((item) => item.id === `${before.id}-pass`)!;
+      const bought = demoOrders.filter((item) => item.memberId === before.id && item.packageId === before.monthlyPackageId && item.status === "已支付");
+      if (!bought.length) {
+        expect(card.orderId).toBeUndefined();
+        continue;
+      }
+      const latest = bought.map((item) => item.paidAt!).sort().at(-1)!;
+      expect(card.orderId).toBe(bought.find((item) => item.paidAt === latest)!.id);
+      expect(card.purchasedAt).toBe(latest.slice(0, 10));
+      expect(after.monthlyPurchasedAt).toBe(card.purchasedAt);
+      expect(card.activatedAt).toBeUndefined();
+      linked += 1;
+    }
+    expect(linked).toBeGreaterThan(0);
+    // Only passes that were never activated get an order.
+    const passLinks = seeded.flatMap((m) => m.cards).filter((card) => card.orderId && ["p4", "p5"].includes(card.packageId));
+    expect(passLinks).toHaveLength(linked);
   });
 
   it("leave passes, private packs and 预收余额 as they were", () => {
     expect(balance(seeded)).toEqual(balance(members));
-    seeded.forEach((m, index) => expect(m.cards.slice(0, members[index].cards.length)).toEqual(members[index].cards));
+    const unlinked = (cards: Member["cards"]) => cards.map(({ orderId: _orderId, purchasedAt: _purchasedAt, ...rest }) => rest);
+    seeded.forEach((m, index) => expect(unlinked(m.cards.slice(0, members[index].cards.length))).toEqual(unlinked(members[index].cards)));
   });
 
   it("let o04's refund end the 体验包 it bought, and nothing else", () => {
