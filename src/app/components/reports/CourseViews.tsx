@@ -1,5 +1,5 @@
-import type { CourseRow, SlotRow } from "../../lib/reportSamples";
-import { Card, CardHeader, Insight, Meter, TypeTag, cardClass, heatClass, tableHeadClass } from "./ReportUi";
+import type { CourseRow, PeriodFigures, SlotRow } from "../../lib/reportSamples";
+import { Card, CardHeader, Insight, Meter, TypeTag, cardClass, heatClass, sampleTag, tableHeadClass } from "./ReportUi";
 
 /* Course views shared by 经营总览 (summary) and 课程与排课 (detailed). */
 
@@ -15,11 +15,11 @@ function heatInsight(slots: SlotRow[]): string | null {
   return held.length > 1 ? `${first}；${low.time}「${low.className}」平均仅 ${low.fill}%。` : `${first}。`;
 }
 
-export function Heatmap({ slots, emptyText = "当前筛选下没有小班课时段" }: { slots: SlotRow[]; emptyText?: string }) {
+export function Heatmap({ slots, source, emptyText = "当前筛选下没有小班课时段" }: { slots: SlotRow[]; source?: PeriodFigures["classesSource"]; emptyText?: string }) {
   const pending = slots.some((slot) => slot.days.some((runs, index) => runs && slot.cells[index] == null));
   const insight = heatInsight(slots);
   return (
-    <Card title="小班课时段热力图" subtitle="本期平均满班率 · 按上课时段（示例）">
+    <Card title="小班课时段热力图" subtitle={`本期平均满班率 · 按上课时段${sampleTag(source)}`}>
       {slots.length === 0 ? <div className="py-10 text-center text-sm text-stone-500">{emptyText}</div> : (
         <div className="relative overflow-x-auto">
           <div className="min-w-[480px]">
@@ -52,12 +52,12 @@ export function Heatmap({ slots, emptyText = "当前筛选下没有小班课时�
 }
 
 /** Per-course figures for the period. `detailed` adds attendances and a totals row. */
-export function CourseTable({ rows, onAll, detailed = false }: { rows: CourseRow[]; onAll: () => void; detailed?: boolean }) {
+export function CourseTable({ rows, source, onAll, detailed = false }: { rows: CourseRow[]; source?: PeriodFigures["classesSource"]; onAll: () => void; detailed?: boolean }) {
   const columns = detailed ? 6 : 5;
   const totals = rows.reduce((sum, row) => ({ sessions: sum.sessions + row.sessions, attended: sum.attended + row.attended }), { sessions: 0, attended: 0 });
   return (
     <section className={`${cardClass} overflow-hidden`}>
-      <CardHeader title="课程表现" subtitle="按区间排课与实际出勤汇总（示例）" action={{ label: "查看全部课程", onClick: onAll }} />
+      <CardHeader title="课程表现" subtitle={`按区间排课与实际出勤汇总${sampleTag(source)}`} action={{ label: "查看全部课程", onClick: onAll }} />
       <div className="relative overflow-x-auto">
         <table className="w-full min-w-[700px] text-sm">
           <thead className={tableHeadClass}>

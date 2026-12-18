@@ -22,6 +22,7 @@ import { addDays, localDate, localDateTime } from "./lib/dates";
 import { computeMonthlyStatus, isMonthlyBookable } from "./lib/cardStatus";
 import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoReconRecord, type PayChannel } from "./lib/demoCommerce";
 import { applyBookingStatus, bookingActivity, cardForOrder, chargeForBooking, grantCard, memberActivity, refundCard, withOrderCards } from "./lib/memberCards";
+import { holdsSeat } from "./lib/liveClasses";
 
 type ModalState =
   | { kind: "none" }
@@ -123,6 +124,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ? { ok: true, reason: "", benefit: "月卡权益" }
       : { ok: false, reason: "无有效月卡", benefit: "无" };
   };
+
+  /** A class's 已约 count includes its named bookings, so booking or cancelling one moves it. */
+  const changeBooked = (sessionId: string, delta: number) =>
+    setSessions((prev) => prev.map((session) => session.id === sessionId ? { ...session, booked: Math.max(0, session.booked + delta) } : session));
 
   /** Gives the member the card a paid order bought (once per order). */
   const grantOrderCard = (order: DemoOrder) => {
@@ -310,6 +315,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const charge = reservation.benefit === "扣次 1 次" && member ? chargeForBooking(member, packages) : undefined;
       const booking = charge ? { ...reservation, cardId: charge.cardId, chargeValue: charge.value } : reservation;
       setReservations((prev) => [booking, ...prev]);
+      if (holdsSeat(booking.status)) changeBooked(booking.sessionId, 1);
       setMembers((prev) => prev.map((item) => item.id === booking.memberId ? {
         ...applyBookingStatus(item, booking, null, booking.status),
         activities: [createActivity({ description: `代约课程：${booking.className}`, actor: "管理员" }), ...item.activities],
@@ -323,6 +329,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         activities: [createActivity({ description: bookingActivity(target.className, target.status, status, target.chargeValue), actor: "管理员" }), ...member.activities],
       } : member));
       setReservations((prev) => prev.map((reservation) => reservation.id === id ? { ...reservation, status } : reservation));
+      const seat = Number(holdsSeat(status)) - Number(holdsSeat(target.status));
+      if (seat) changeBooked(target.sessionId, seat);
     },
   };
 

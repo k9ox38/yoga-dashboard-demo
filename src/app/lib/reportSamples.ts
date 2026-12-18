@@ -4,6 +4,7 @@ import type { DemoOrder, PayChannel } from "./demoCommerce";
 import type { UpcomingSession } from "./reportMetrics";
 import { rangeDays, type DayRange } from "./reportPeriods";
 import type { DayRecognition } from "./recognition";
+import type { DayClasses, LiveGroupClass } from "./liveClasses";
 
 /* ─── Sample model ─────────────────────────────────────────────────────────────
  * The demo store has members, cards, the schedule, orders and reconciliation records, but no
@@ -19,8 +20,9 @@ import type { DayRecognition } from "./recognition";
  * so there is no step where the order data starts.
  *
  * 消课确认收入 from today (liveFrom) comes from members' cards and 签到 instead (lib/recognition),
- * so checking a member in, or selling or refunding a pass, changes today's figure. The demo has no
- * attendance before today, so earlier days stay on the model.
+ * so checking a member in, or selling or refunding a pass, changes today's figure. Today's classes
+ * come from 排课 and 预约管理 (lib/liveClasses): a group class counts once it has started, and a
+ * private session at 签到. The demo has no attendance before today, so earlier days stay on the model.
  *
  * Each day is worked out once and always gives the same figures, and a period is the sum of its
  * days. So any two periods compare fairly, a quarter is the sum of its months, and every table
@@ -207,6 +209,8 @@ export type SampleContext = {
   /** 消课确认收入 from this day on comes from `recognition` (members' cards and 签到). */
   liveFrom?: string;
   recognition?: (day: string) => DayRecognition;
+  /** Classes held from `liveFrom` on come from `classes` (排课 and 预约管理) instead of the slots. */
+  classes?: (day: string) => DayClasses;
 };
 
 export type SlotRow = {
@@ -272,6 +276,10 @@ export type PeriodFigures = {
   recognisedLive: number | null;
   /** Where 消课确认收入 comes from: all live, partly, or all from the sample model. */
   recognisedSource: "live" | "mixed" | "sample";
+  /** The part of `sessions` and `attended` taken from 排课 and 预约管理 (days from liveFrom); null when the period has none. */
+  classesLive: { sessions: number; attended: number } | null;
+  /** Where classes and attendance come from: all live, partly, or all from the sample model. */
+  classesSource: "live" | "mixed" | "sample";
   /** Sales by payment channel; adds up to `gross` and `orders`. */
   channels: ChannelRow[];
   /** Where sales and refunds come from: all from orders, partly, or all from the sample model. */
@@ -328,6 +336,20 @@ export function createSampleModel(context: SampleContext): SampleModel {
       noShow: (100 - (COURSE_ATTENDANCE[slot.classId] ?? 92)) / 100,
     }];
   }).map((slot, index) => ({ ...slot, index }));
+  // A live class that matches no sample slot (same course, start time and coach) gets a slot of its own.
+  const extraSlots = new Map<string, SlotMeta>();
+  const slotFor = (cls: LiveGroupClass, weekday: number): SlotMeta => {
+    const base = slots.find((slot) => slot.classId === cls.classId && slot.time === cls.time && slot.coach === cls.coach);
+    if (base) return base;
+    const key = `${cls.time}|${cls.classId}|${cls.coach}`;
+    const extra = extraSlots.get(key) ?? {
+      index: slots.length + extraSlots.size, time: cls.time, classId: cls.classId, className: cls.className,
+      capacity: cls.capacity, coach: cls.coach, values: Array.from({ length: 7 }, () => null), noShow: 0,
+    };
+    extra.values[weekday] ??= 0;
+    extraSlots.set(key, extra);
+    return extra;
+  };
   const privatePack = packages.find((item) => item.scope === "private" && item.type === "class_pack" && item.sessions);
   const privateUnitPrice = privatePack?.sessions ? privatePack.price / privatePack.sessions : 0;
   const refundProduct = packages.find((item) => item.id === SAMPLE_REFUND_PACKAGE);
@@ -366,6 +388,17 @@ export function createSampleModel(context: SampleContext): SampleModel {
     live.set(day, value);
     return value;
   };
+
+  const classDays = new Map<string, DayClasses>();
+  const classesOn = (day: string): DayClasses | undefined => {
+    if (!context.classes || context.liveFrom == null || day < context.liveFrom) return undefined;
+    const cached = classDays.get(day);
+    if (cached) return cached;
+    const value = context.classes(day);
+    classDays.set(day, value);
+    return value;
+  };
+  const weekdayOf = (day: string) => (parseLocalDate(day).getDay() + 6) % 7;
 
   const dayRecord = (day: string): DayRecord => {
     const cached = days.get(day);
@@ -421,7 +454,16 @@ export function createSampleModel(context: SampleContext): SampleModel {
 
   const figures = (range: DayRange, filter: ReportFilter = NO_FILTER): PeriodFigures => {
     const coachOk = (name: string) => filter.coach === ALL_COACHES || filter.coach === name;
-    const inScope = slots.filter((slot) => filter.type !== "私教" && coachOk(slot.coach));
+    // Live classes in the period that match no sample slot add slots of their own.
+    const liveSlots = new Set<number>();
+    if (context.liveFrom != null && range.end >= context.liveFrom) {
+      for (let day = range.start > context.liveFrom ? range.start : context.liveFrom; day <= range.end; day = addDays(day, 1)) {
+        for (const cls of classesOn(day)?.group ?? []) liveSlots.add(slotFor(cls, weekdayOf(day)).index);
+      }
+    }
+    const inScope = [...slots, ...extraSlots.values()]
+      .filter((slot) => slot.index < slots.length || liveSlots.has(slot.index))
+      .filter((slot) => filter.type !== "私教" && coachOk(slot.coach));
     const scoped = new Set(inScope.map((slot) => slot.index));
     const privateCoaches = Object.keys(SAMPLE_PRIVATE_BY_COACH).filter((name) => filter.type !== "小班课" && coachOk(name));
     const showGroupSales = filter.type !== "私教";
@@ -435,6 +477,8 @@ export function createSampleModel(context: SampleContext): SampleModel {
     let liveGroup = 0;
     let livePrivate = 0;
     let liveDays = 0;
+    let liveClassDays = 0;
+    const classesLive = { sessions: 0, attended: 0 };
     const typeOf = (packageId: string) => (packages.find((item) => item.id === packageId)?.scope === "private" ? "private" : "group");
     const inType = (packageId: string) => (typeOf(packageId) === "private" ? showPrivateSales : showGroupSales);
     const sold: Record<string, { name: string; orders: number; amount: number }> = {};
@@ -451,7 +495,12 @@ export function createSampleModel(context: SampleContext): SampleModel {
 
     for (let day = range.start; day <= range.end; day = addDays(day, 1)) {
       const record = dayRecord(day);
-      for (const item of record.classes) {
+      const liveClasses = classesOn(day);
+      const held = liveClasses
+        ? liveClasses.group.map((cls) => ({ slot: slotFor(cls, record.weekday).index, attended: cls.attended, absent: cls.absent, cancelled: cls.cancelled }))
+        : record.classes;
+      if (liveClasses) liveClassDays += 1;
+      for (const item of held) {
         if (!scoped.has(item.slot)) continue;
         const totals = perSlot.get(item.slot);
         if (!totals) continue;
@@ -461,15 +510,27 @@ export function createSampleModel(context: SampleContext): SampleModel {
         totals.cancelled += item.cancelled;
         totals.byDay[record.weekday].held += 1;
         totals.byDay[record.weekday].attended += item.attended;
+        if (liveClasses) {
+          classesLive.sessions += 1;
+          classesLive.attended += item.attended;
+        }
       }
       const liveDay = liveOn(day);
       for (const item of record.privateSessions) {
         if (!liveDay) samplePrivateSessions += item.sessions;
-        const own = privateByCoach[item.coach];
-        if (!own) continue;
+      }
+      const privateHeld = liveClasses ? liveClasses.private : record.privateSessions;
+      for (const item of privateHeld) {
+        if (filter.type === "小班课" || !coachOk(item.coach)) continue;
+        const own = privateByCoach[item.coach] ?? { sessions: 0, absent: 0, cancelled: 0 };
+        privateByCoach[item.coach] = own;
         own.sessions += item.sessions;
         own.absent += item.absent;
         own.cancelled += item.cancelled;
+        if (liveClasses) {
+          classesLive.sessions += item.sessions;
+          classesLive.attended += item.sessions;
+        }
       }
       if (fromLedger(day)) {
         ledgerDays += 1;
@@ -576,6 +637,8 @@ export function createSampleModel(context: SampleContext): SampleModel {
       recognised,
       recognisedLive: liveDays ? Math.round(liveRecognised) : null,
       recognisedSource: liveDays === totalDays ? "live" : liveDays ? "mixed" : "sample",
+      classesLive: liveClassDays ? classesLive : null,
+      classesSource: liveClassDays === totalDays ? "live" : liveClassDays ? "mixed" : "sample",
       channels,
       salesSource: ledgerDays && sampleDays ? "mixed" : ledgerDays ? "orders" : "sample",
       renewals: renewalRows,

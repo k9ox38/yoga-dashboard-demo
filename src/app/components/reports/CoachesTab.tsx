@@ -4,10 +4,10 @@ import type { ClassSession, Instructor } from "../data";
 import { addDays } from "../../lib/dates";
 import { coachMetrics, coachTeamTotals } from "../../lib/coachMetrics";
 import { upcomingGroupLoad, type UpcomingSession } from "../../lib/reportMetrics";
-import { ALL_COACHES, COLD_SLOT_FILL, coachRows, type CoachRow, type ReportFilter } from "../../lib/reportSamples";
+import { ALL_COACHES, COLD_SLOT_FILL, coachRows, type CoachRow, type PeriodFigures, type ReportFilter } from "../../lib/reportSamples";
 import {
   AMBER, CardHeader, EMERALD, GRID, Insight, KpiGrid, LiveBadge, Meter, MetricDefinitions,
-  axisTick, cardClass, legendProps, seriesKpi, shortDayLabel, tableHeadClass, tooltipProps, type Kpi, type PeriodSeries,
+  axisTick, cardClass, legendProps, liveAttendedNote, liveSessionsNote, sampleTag, seriesKpi, shortDayLabel, tableHeadClass, tooltipProps, type Kpi, type PeriodSeries,
 } from "./ReportUi";
 
 export type CoachLive = { weekClasses: number; upcoming: UpcomingSession[]; booked: number; capacity: number };
@@ -24,6 +24,8 @@ export type CoachesReport = {
   /** Working coaches and their classes in the next 7 days (live). */
   schedule: Array<{ name: string; id: string; rows: UpcomingSession[] }>;
   filter: ReportFilter;
+  /** Whether the period's classes include today's live ones. */
+  classesSource: PeriodFigures["classesSource"];
   csv: Array<Array<string | number>>;
 };
 
@@ -56,15 +58,15 @@ export function buildCoachesReport(input: {
     single
       ? { label: "教练", value: filter.coach, previous: instructors.find((item) => item.name === filter.coach)?.specialty.join(" · ") || "—", live: true }
       : { label: "在职教练", value: `${working.length} 位`, previous: `共 ${instructors.length} 位 · ${instructors.length - working.length} 位已停用`, live: true },
-    seriesKpi(series, "授课节数", (f) => f.sessions),
-    seriesKpi(series, "出勤人次", (f) => f.attended),
+    seriesKpi(series, "授课节数", (f) => f.sessions, { note: liveSessionsNote, live: (f) => f.classesSource === "live" }),
+    seriesKpi(series, "出勤人次", (f) => f.attended, { note: liveAttendedNote, live: (f) => f.classesSource === "live" }),
     seriesKpi(series, "小班课满班率", (f) => f.fill, { format: (value) => `${value}%`, change: "pt", empty: filter.type === "私教" ? "私教为 1 对 1，不计满班率" : "本期没有小班课" }),
     seriesKpi(series, "私教课时", (f) => (filter.type === "小班课" ? null : f.privateSessions), { format: (value) => `${value} 节`, empty: "当前筛选为小班课" }),
     { label: "本周排课", value: `${team.weekClasses} 节`, previous: nextWeek.capacity ? `未来 7 天小班已约 ${nextWeek.booked}/${nextWeek.capacity}` : "未来 7 天没有小班课", live: true },
   ];
 
   const csv: Array<Array<string | number>> = [
-    ["教练绩效（示例，本周与未来 7 天为实时）"],
+    ["教练绩效（示例；今天的课程取自排课与预约管理，本周排课与未来 7 天为实时）"],
     ["教练", "状态", "授课节数", "小班课节数", "私教节数", "出勤人次", "小班满班率", "出勤率", "本周排课", "未来 7 天课程"],
     ...rows.map((row) => [row.name, row.status, row.sessions, row.groupSessions, row.privateSessions, row.attended, row.fill == null ? "—" : `${row.fill}%`, row.attendanceRate == null ? "—" : `${row.attendanceRate.toFixed(1)}%`, row.live.weekClasses, row.live.upcoming.length]),
   ];
@@ -77,12 +79,13 @@ export function buildCoachesReport(input: {
     disabled: single ? [] : instructors.filter((item) => item.status === "禁用" && !inTable.has(item.name)).map((item) => item.name),
     schedule: shown.map((item) => ({ name: item.name, id: item.id, rows: upcoming.filter((row) => row.instructor === item.name) })),
     filter,
+    classesSource: series.now.classesSource,
     csv,
   };
 }
 
 export const COACH_METRICS: Array<[string, string]> = [
-  ["授课节数", "教练在区间内的小班课节数 + 私教消课节数"],
+  ["授课节数", "教练在区间内的小班课节数 + 私教消课节数；今天的小班课开课后计入，私教签到后计入"],
   ["出勤人次", "教练所授课程的出勤人次合计，同一会员多次上课按多次计"],
   ["小班满班率", "教练小班课各时段的平均满班率"],
   ["出勤率", "出勤 ÷（出勤 + 缺席），按出勤人次加权"],
@@ -96,7 +99,7 @@ export function CoachesTab({ report, today, onNavigate }: { report: CoachesRepor
       <KpiGrid kpis={report.kpis} />
       <CoachTable report={report} onNavigate={onNavigate} />
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-        <SessionMix rows={report.rows} />
+        <SessionMix rows={report.rows} source={report.classesSource} />
         <CoachSchedule report={report} today={today} onSchedule={() => onNavigate("/schedule")} />
       </div>
       <MetricDefinitions metrics={COACH_METRICS} />
@@ -132,7 +135,7 @@ function CoachTable({ report, onNavigate }: { report: CoachesReport; onNavigate:
   ].filter(Boolean);
   return (
     <section className={`${cardClass} overflow-hidden`}>
-      <CardHeader title="教练绩效" subtitle="本期授课与出勤（示例）· 本周与未来 7 天取自排课" action={{ label: "教练管理", onClick: () => onNavigate("/instructors") }} />
+      <CardHeader title="教练绩效" subtitle={`本期授课与出勤${sampleTag(report.classesSource)} · 本周与未来 7 天取自排课`} action={{ label: "教练管理", onClick: () => onNavigate("/instructors") }} />
       <div className="relative overflow-x-auto">
         <table className="w-full min-w-[960px] text-sm">
           <thead className={tableHeadClass}>
@@ -193,11 +196,11 @@ function CoachTable({ report, onNavigate }: { report: CoachesReport; onNavigate:
   );
 }
 
-function SessionMix({ rows }: { rows: CoachReportRow[] }) {
+function SessionMix({ rows, source }: { rows: CoachReportRow[]; source: PeriodFigures["classesSource"] }) {
   const data = rows.map((row) => ({ name: row.name, group: row.groupSessions, private: row.privateSessions }));
   return (
     <section className={`${cardClass} p-5`}>
-      <div className="mb-4"><h3 className="text-base font-semibold">授课量构成</h3><p className="mt-1 text-[12.5px] text-stone-500">本期各教练小班课与私教节数（示例）</p></div>
+      <div className="mb-4"><h3 className="text-base font-semibold">授课量构成</h3><p className="mt-1 text-[12.5px] text-stone-500">本期各教练小班课与私教节数{sampleTag(source)}</p></div>
       <div style={{ height: Math.max(200, data.length * 52 + 56) }}>
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} layout="vertical" margin={{ top: 0, right: 16, left: 0, bottom: 0 }} barCategoryGap={14}>

@@ -7,7 +7,7 @@ import {
   Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { useStore } from "../store-context";
-import { localDate, recentMonthKeys } from "../lib/dates";
+import { localDate, localDateTime, recentMonthKeys } from "../lib/dates";
 import { downloadCsv } from "../lib/csv";
 import {
   AT_RISK_DAYS, PERIOD_PRESETS, atRiskMembers, dataUpdatedStamp, expiringPassMembers,
@@ -17,6 +17,7 @@ import {
 } from "../lib/reportMetrics";
 import { COMPARE_MODES, monthRanges, reportWindow, weekRanges, type CompareMode } from "../lib/reportPeriods";
 import { recognitionOn } from "../lib/recognition";
+import { classStatus, classesOn } from "../lib/liveClasses";
 import {
   ALL_COACHES, COURSE_TYPES, SAMPLE_COHORTS, SAMPLE_FUNNEL, SAMPLE_VISIT_SHARES, courseRows, createSampleModel,
   financeMonth, ledgerStart, reservationsInFilter, sessionsInFilter, splitByShare, type CourseType, type FinanceMonth,
@@ -29,12 +30,12 @@ import { RevenueTab, buildRevenueReport } from "./reports/RevenueTab";
 import { CoachesTab, buildCoachesReport } from "./reports/CoachesTab";
 import {
   Card, CardHeader, EMERALD, GRID, Insight, KpiGrid, MetricDefinitions, MiniStat, NEUTRAL, SKY, axisTick, buttonClass,
-  cardClass, heatClass, legendProps, liveRecognisedNote, seriesKpi, tooltipProps, yuan, yuanAxis, type Kpi, type PeriodSeries,
+  cardClass, heatClass, legendProps, liveAttendedNote, liveRecognisedNote, seriesKpi, tooltipProps, yuan, yuanAxis, type Kpi, type PeriodSeries,
 } from "./reports/ReportUi";
 
 type TabId = "overview" | "courses" | "members" | "revenue" | "coaches";
 
-const sampleNote = (ledgerFrom: string) => `会员、卡包、排课、预约、订单与对账为演示数据；${ledgerFrom} 起的销售与退款取自订单管理，今天的消课确认收入取自会员卡包与签到；更早的营收与出勤、满班、留存趋势为示例数值`;
+const sampleNote = (ledgerFrom: string) => `会员、卡包、排课、预约、订单与对账为演示数据；${ledgerFrom} 起的销售与退款取自订单管理，今天的消课确认收入取自会员卡包与签到，今天的课程与出勤取自排课与预约管理；更早的营收与出勤、满班、留存趋势为示例数值`;
 
 /** What the course-type and coach filters leave out on each tab, if anything. */
 function filterScope(tab: TabId, filter: ReportFilter): string[] {
@@ -63,6 +64,8 @@ export function Reports() {
 
   const now = new Date();
   const today = localDate(now);
+  /** Now to the minute: today's group classes count once they have started. */
+  const nowStamp = localDateTime(now).slice(0, 16);
   const range = periodRange(period, now);
   const win = reportWindow(range, compareMode, today);
   const coachOptions = [ALL_COACHES, ...instructors.filter((item) => item.status === "启用").map((item) => item.name)];
@@ -72,15 +75,17 @@ export function Reports() {
   const filtered = filter.type !== "全部" || filter.coach !== ALL_COACHES;
 
   const ledgerFrom = ledgerStart(today);
-  // Sales and refunds from ledgerFrom on come from 订单管理, and today's 消课 from members' cards and
-  // 签到, so edits on those pages show here straight away.
+  // Sales and refunds from ledgerFrom on come from 订单管理, today's 消课 from members' cards and
+  // 签到, and today's classes from 排课 and 预约管理, so edits on those pages show here straight away.
   const model = useMemo(() => {
     const recognitionSource = { members, packages, reservations, sessions, templates };
     return createSampleModel({
       templates, sessions, packages, today, orders, ledgerFrom,
-      liveFrom: today, recognition: (day) => recognitionOn(day, recognitionSource),
+      liveFrom: today,
+      recognition: (day) => recognitionOn(day, recognitionSource),
+      classes: (day) => classesOn(day, nowStamp, { sessions, templates, reservations }),
     });
-  }, [templates, sessions, packages, today, orders, ledgerFrom, members, reservations]);
+  }, [templates, sessions, packages, today, nowStamp, orders, ledgerFrom, members, reservations]);
 
   const data = useMemo(() => {
     const series: PeriodSeries = {
@@ -112,7 +117,7 @@ export function Reports() {
     const overviewKpis: Kpi[] = [
       seriesKpi(series, "现金收入", (f) => f.cash, { format: yuan, live: fromOrders }),
       seriesKpi(series, "消课确认收入", (f) => f.recognised, { format: yuan, note: liveRecognisedNote, live: (f) => f.recognisedSource === "live" }),
-      seriesKpi(series, "出勤人次", (f) => f.attended),
+      seriesKpi(series, "出勤人次", (f) => f.attended, { note: liveAttendedNote, live: (f) => f.classesSource === "live" }),
       seriesKpi(series, "小班课满班率", (f) => f.fill, { format: (value) => `${value}%`, change: "pt", empty: "私教为 1 对 1，不计满班率" }),
       { label: `近 ${AT_RISK_DAYS} 天到访会员`, value: String(active.length), previous: `共 ${members.length} 位会员`, live: true },
       renewKpi,
@@ -131,6 +136,10 @@ export function Reports() {
       fillAlert: lowestUpcomingFill(sessions, templates, today), recon: pendingRecon(reconRecords),
       coursesReport: buildCoursesReport({
         series, courses, weeks, upcoming, type: filter.type,
+        todayStatus: Object.fromEntries(upcoming.filter((row) => row.date === today).flatMap((row) => {
+          const session = sessions.find((item) => item.id === row.id);
+          return session ? [[row.id, classStatus(session, nowStamp, { templates, reservations })]] : [];
+        })),
         reservations: reservationsInFilter(reservations, sessions, templates, filter),
       }),
       revenueReport: buildRevenueReport({
@@ -142,7 +151,7 @@ export function Reports() {
     };
     // win is rebuilt every render; its inputs are period, compareMode and today.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, filter, period, compareMode, today, members, packages, sessions, templates, instructors, reservations, orders, reconRecords, ledgerFrom]);
+  }, [model, filter, period, compareMode, today, nowStamp, members, packages, sessions, templates, instructors, reservations, orders, reconRecords, ledgerFrom]);
 
   const tabs: Array<{ id: TabId; label: string }> = [
     { id: "overview", label: "经营总览" }, { id: "courses", label: "课程与排课" },
@@ -197,7 +206,7 @@ export function Reports() {
           <div>
             <div className="flex items-center gap-2"><h1 className="text-2xl font-semibold">数据报表</h1><span className="rounded-full bg-stone-200 px-2.5 py-1 text-[11px] font-medium text-stone-600">示例数据</span></div>
             <p className="mt-1.5 text-sm text-stone-600">{win.label} · 对比 {win.compare.label}（{rangeText(win.compare)}）· 数据更新于 {dataUpdatedStamp(now)}</p>
-            <p className="mt-1 text-xs text-stone-500">会员、卡包、排课、预约与订单取自演示数据（标「实时」）；{Number(ledgerFrom.slice(5, 7))} 月 {Number(ledgerFrom.slice(8, 10))} 日起的销售与退款与订单管理一致，今天的消课确认收入取自会员卡包与签到；更早的营收和出勤、满班、留存趋势为示例数值。</p>
+            <p className="mt-1 text-xs text-stone-500">会员、卡包、排课、预约与订单取自演示数据（标「实时」）；{Number(ledgerFrom.slice(5, 7))} 月 {Number(ledgerFrom.slice(8, 10))} 日起的销售与退款与订单管理一致，今天的消课确认收入取自会员卡包与签到，今天的课程与出勤取自排课与预约管理；更早的营收和出勤、满班、留存趋势为示例数值。</p>
           </div>
           <div className="flex gap-2">
             <button onClick={() => setSubscribed((value) => !value)} aria-pressed={subscribed} className={buttonClass}>{subscribed ? <Check className="size-4 text-emerald-700" /> : <Mail className="size-4" />}{subscribed ? "已订阅月报" : "订阅月报"}</button>
@@ -292,10 +301,10 @@ function OverviewTab({ data, onMembers, onNavigate }: { data: ReportData; onMemb
       <RevenueComposition data={data} />
     </div>
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-      <Card title="预约与出勤" subtitle={`最近 8 周（示例）${runningWeek ? ` · ${runningWeek.week} 当周截至今天` : ""}`} action={<div className="flex shrink-0 gap-4 text-xs text-stone-600"><span>出勤率 <b className="tabular-nums text-stone-900">{attendanceRate}%</b></span><span>取消率 <b className="tabular-nums text-stone-900">{cancelRate}%</b></span></div>}><div className="h-[270px]"><ResponsiveContainer width="100%" height="100%"><BarChart data={data.weeks}><CartesianGrid stroke={GRID} vertical={false} /><XAxis dataKey="week" tick={axisTick} axisLine={false} tickLine={false} /><YAxis allowDecimals={false} tick={axisTick} axisLine={false} tickLine={false} width={32} /><Tooltip {...tooltipProps} /><Legend verticalAlign="top" align="left" height={32} {...legendProps} /><Bar dataKey="attended" stackId="a" name="出勤" fill={EMERALD} stroke="#fff" strokeWidth={1} /><Bar dataKey="absent" stackId="a" name="缺席" fill={SKY} stroke="#fff" strokeWidth={1} /><Bar dataKey="cancelled" stackId="a" name="取消" fill={NEUTRAL} stroke="#fff" strokeWidth={1} radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div></Card>
-      <Heatmap slots={data.slots} emptyText={data.type === "私教" ? "私教为 1 对 1 预约，不计入时段热力图" : undefined} />
+      <Card title="预约与出勤" subtitle={`最近 8 周（示例）${runningWeek ? ` · ${runningWeek.week} 当周截至今天，今天取自排课与预约管理` : ""}`} action={<div className="flex shrink-0 gap-4 text-xs text-stone-600"><span>出勤率 <b className="tabular-nums text-stone-900">{attendanceRate}%</b></span><span>取消率 <b className="tabular-nums text-stone-900">{cancelRate}%</b></span></div>}><div className="h-[270px]"><ResponsiveContainer width="100%" height="100%"><BarChart data={data.weeks}><CartesianGrid stroke={GRID} vertical={false} /><XAxis dataKey="week" tick={axisTick} axisLine={false} tickLine={false} /><YAxis allowDecimals={false} tick={axisTick} axisLine={false} tickLine={false} width={32} /><Tooltip {...tooltipProps} /><Legend verticalAlign="top" align="left" height={32} {...legendProps} /><Bar dataKey="attended" stackId="a" name="出勤" fill={EMERALD} stroke="#fff" strokeWidth={1} /><Bar dataKey="absent" stackId="a" name="缺席" fill={SKY} stroke="#fff" strokeWidth={1} /><Bar dataKey="cancelled" stackId="a" name="取消" fill={NEUTRAL} stroke="#fff" strokeWidth={1} radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div></Card>
+      <Heatmap slots={data.slots} source={data.figures.classesSource} emptyText={data.type === "私教" ? "私教为 1 对 1 预约，不计入时段热力图" : undefined} />
     </div>
-    <div className="grid grid-cols-1 gap-5 xl:grid-cols-[2fr_1fr]"><CourseTable rows={data.courses} onAll={() => onNavigate("/classes")} /><Alerts data={data} onMembers={onMembers} onNavigate={onNavigate} /></div>
+    <div className="grid grid-cols-1 gap-5 xl:grid-cols-[2fr_1fr]"><CourseTable rows={data.courses} source={data.figures.classesSource} onAll={() => onNavigate("/classes")} /><Alerts data={data} onMembers={onMembers} onNavigate={onNavigate} /></div>
     <MetricDefinitions metrics={OVERVIEW_METRICS} />
   </div>;
 }

@@ -1,0 +1,118 @@
+import type { ClassSession, ClassTemplate, Reservation } from "../components/data";
+
+/*
+ * A day's classes from the live store (排课 and 预约管理), for the reports from today on.
+ *
+ * The demo has a named booking for only some of each group class's seats, so a group class counts
+ * its whole booked count (排课's 已约, which includes the named bookings) as 出勤 once it has
+ * started, less the members marked 未到 (缺席). Named bookings marked 已取消 count as 取消.
+ * A class that has not started yet is not counted.
+ *
+ * A private session is one booking: 签到 counts it as taught (the same moment 消课 recognises it),
+ * 未到 as 缺席 and 已取消 as 取消, whatever the time.
+ */
+
+export type ClassesSource = {
+  sessions: ClassSession[];
+  templates: ClassTemplate[];
+  reservations: Reservation[];
+};
+
+export type LiveGroupClass = {
+  sessionId: string;
+  classId: string;
+  className: string;
+  /** Start time, HH:MM. */
+  time: string;
+  coach: string;
+  capacity: number;
+  booked: number;
+  attended: number;
+  absent: number;
+  cancelled: number;
+};
+
+export type LivePrivate = { coach: string; sessions: number; absent: number; cancelled: number };
+
+export type DayClasses = {
+  /** Group classes that have started by `now`. */
+  group: LiveGroupClass[];
+  /** Group classes later in the day, not counted yet. */
+  laterGroup: number;
+  /** Private sessions by coach. */
+  private: LivePrivate[];
+  /** Private bookings for the day still waiting for 签到. */
+  waitingPrivate: number;
+};
+
+/** Where a class stands today, for the schedule list. */
+export type ClassStatus =
+  | { kind: "group"; started: boolean; attended: number; absent: number; cancelled: number }
+  | { kind: "private"; status: Reservation["status"] | null };
+
+const ACTIVE: Array<Reservation["status"]> = ["已确认", "已签到", "未到"];
+
+/** True when a booking holds a seat: anything but 已取消. */
+export const holdsSeat = (status: Reservation["status"]) => ACTIVE.includes(status);
+
+/** `now` is "YYYY-MM-DD HH:MM" (seconds are ignored). */
+const hasStarted = (session: ClassSession, now: string) => `${session.date} ${session.start}` <= now.slice(0, 16);
+
+export function classesOn(day: string, now: string, { sessions, templates, reservations }: ClassesSource): DayClasses {
+  const result: DayClasses = { group: [], laterGroup: 0, private: [], waitingPrivate: 0 };
+  const privateByCoach = new Map<string, LivePrivate>();
+  for (const session of sessions) {
+    if (session.date !== day) continue;
+    const template = templates.find((item) => item.id === session.classId);
+    if (!template) continue;
+    const bookings = reservations.filter((item) => item.sessionId === session.id);
+    const count = (status: Reservation["status"]) => bookings.filter((item) => item.status === status).length;
+    if (template.format === "私教") {
+      const own = privateByCoach.get(session.instructor) ?? { coach: session.instructor, sessions: 0, absent: 0, cancelled: 0 };
+      own.sessions += count("已签到");
+      own.absent += count("未到");
+      own.cancelled += count("已取消");
+      privateByCoach.set(session.instructor, own);
+      result.waitingPrivate += count("已确认");
+      continue;
+    }
+    if (!hasStarted(session, now)) {
+      result.laterGroup += 1;
+      continue;
+    }
+    const absent = count("未到");
+    result.group.push({
+      sessionId: session.id,
+      classId: session.classId,
+      className: template.name,
+      time: session.start,
+      coach: session.instructor,
+      capacity: template.capacity,
+      booked: session.booked,
+      attended: Math.max(0, session.booked - absent),
+      absent,
+      cancelled: count("已取消"),
+    });
+  }
+  result.private = [...privateByCoach.values()].filter((row) => row.sessions || row.absent || row.cancelled);
+  result.group.sort((a, b) => a.time.localeCompare(b.time));
+  return result;
+}
+
+/** Today's standing of one scheduled class, as the reports count it. */
+export function classStatus(session: ClassSession, now: string, { templates, reservations }: Omit<ClassesSource, "sessions">): ClassStatus {
+  const template = templates.find((item) => item.id === session.classId);
+  const bookings = reservations.filter((item) => item.sessionId === session.id);
+  if (template?.format === "私教") {
+    const current = bookings.find((item) => holdsSeat(item.status)) ?? bookings[0];
+    return { kind: "private", status: current?.status ?? null };
+  }
+  const absent = bookings.filter((item) => item.status === "未到").length;
+  return {
+    kind: "group",
+    started: hasStarted(session, now),
+    attended: Math.max(0, session.booked - absent),
+    absent,
+    cancelled: bookings.filter((item) => item.status === "已取消").length,
+  };
+}

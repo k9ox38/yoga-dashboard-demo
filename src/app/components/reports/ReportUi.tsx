@@ -95,6 +95,17 @@ export function seriesKpi(series: PeriodSeries, label: string, pick: (figures: P
 export const liveRecognisedNote = (figures: PeriodFigures) =>
   figures.recognisedLive == null || figures.recognisedSource === "live" ? "" : `含今日实时 ${yuan(figures.recognisedLive)}`;
 
+/** "（示例）" after a class card's subtitle, or, when the period includes today, that today's classes are live. */
+export const sampleTag = (source?: PeriodFigures["classesSource"]) => (source && source !== "sample" ? "（示例，今天取自排课与预约管理）" : "（示例）");
+
+/** Under 授课节数 when the period includes today: classes counted from 排课 and 预约管理 so far today. */
+export const liveSessionsNote = (figures: PeriodFigures) =>
+  figures.classesLive == null || figures.classesSource === "live" ? "" : `含今日实时 ${figures.classesLive.sessions} 节`;
+
+/** Under 出勤人次 when the period includes today: attendances counted from 排课 and 预约管理 so far today. */
+export const liveAttendedNote = (figures: PeriodFigures) =>
+  figures.classesLive == null || figures.classesSource === "live" ? "" : `含今日实时 ${figures.classesLive.attended} 人次`;
+
 /** Y axis for amounts in yuan: 0 up to a round number above `max`, with at most five steps. */
 export function yuanAxis(max: number) {
   const step = [1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000].find((value) => max / value <= 5) ?? 500000;

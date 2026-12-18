@@ -149,6 +149,7 @@ export const classTemplates: ClassTemplate[] = [
   { id: "t8", name: "一对一私教", description: "根据学员目标定制的私人课程，针对性强。", difficulty: 2, format: "私教", capacity: 1 },
 ];
 
+/** `booked` is the class's 已约 count. It includes the named bookings below that hold a seat (not 已取消). */
 export const classSessions: ClassSession[] = [
   { id: "s1", classId: "t1", instructor: "吴安雅", room: "A 馆", date: addDays(0), start: "07:00", end: "08:00", booked: 18, difficulty: 3, isVisible: true  },
   { id: "s2", classId: "t2", instructor: "陈丽",   room: "B 馆", date: addDays(0), start: "09:30", end: "10:45", booked: 12, difficulty: 1, isVisible: true  },
