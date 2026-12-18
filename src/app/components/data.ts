@@ -33,8 +33,14 @@ export type MemberCard = {
   packageId: string;
   /** The paid order this card came from; refunding that order ends the card. */
   orderId?: string;
+  /** For a class pack: sessions still free to book (可用). */
   remainingSessions?: number;
   totalSessions?: number;
+  /**
+   * For a 小班课 class pack: sessions held by bookings until 签到 (预约冻结). A private pack's held
+   * sessions are counted on the member instead (`Member.frozen`).
+   */
+  heldSessions?: number;
   expireAt?: string;
   purchasedAt: string;
   activatedAt?: string;

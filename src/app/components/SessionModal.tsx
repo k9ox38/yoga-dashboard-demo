@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { X, Trash2, Eye, EyeOff, Users, Plus, Search, CheckCircle2 } from "lucide-react";
-import type { ClassSession, ClassTemplate, Instructor, Member, Reservation } from "./data";
+import type { ClassSession, ClassTemplate, Instructor, Member, PackageProduct, Reservation } from "./data";
 import { ROOMS } from "./data";
-import type { BookingEligibility } from "../store";
+import { bookingPackName, type BookingEligibility } from "../lib/memberCards";
 import { useStore } from "../store-context";
 import { MemberCardDrawer } from "./MemberCardDrawer";
 import { DateField } from "./DatePicker";
@@ -288,8 +288,9 @@ function ProxyBookingModal({ open, onClose, onConfirm, availableMembers, getElig
 
   const bookingEligibility = selected ? getEligibility(selected) : null;
   const eligibility = selected ? [
-    { label: bookingEligibility?.ok ? bookingEligibility.benefit : bookingEligibility?.reason ?? "无法预约", ok: Boolean(bookingEligibility?.ok) },
-    { label: "当天尚未预约小班课", ok: true },
+    { label: bookingEligibility?.ok ? bookingEligibility.label : bookingEligibility?.reason ?? "无法预约", ok: Boolean(bookingEligibility?.ok) },
+    ...(bookingEligibility?.benefit === "月卡权益" ? [{ label: "当天尚未用月卡预约小班课", ok: true }] : []),
+    ...(bookingEligibility?.note ? [{ label: bookingEligibility.note, ok: true }] : []),
     { label: `课程剩余 ${spotsLeft} 个名额`, ok: spotsLeft > 0 },
   ] : [];
 
@@ -422,7 +423,7 @@ function ProxyBookingModal({ open, onClose, onConfirm, availableMembers, getElig
           </div>
           {bookingEligibility?.ok && selected && (
             <div className="rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-              本次预约将使用：{bookingEligibility.benefit === "扣次 1 次" ? `扣次 1 次（剩余 ${selected.privateRemaining} 次）` : bookingEligibility.benefit}
+              本次预约将使用：{bookingEligibility.label}
             </div>
           )}
         </div>
@@ -449,13 +450,20 @@ function ProxyBookingModal({ open, onClose, onConfirm, availableMembers, getElig
   );
 }
 
+/** What a roster row's booking uses: 月卡权益 or the pack it draws on; the member's pass status once cancelled. */
+function rosterBenefit(row: Reservation & { memberInfo?: Member }, packages: PackageProduct[]): string {
+  if (row.status === "已取消" || row.benefit === "无") return `${row.memberInfo?.monthlyStatus ?? ""}${row.memberInfo?.privateRemaining ? ` · 私教 ${row.memberInfo.privateRemaining} 次` : ""}`;
+  const pack = bookingPackName(row, row.memberInfo, packages);
+  return pack ? `扣次 · ${pack}` : row.benefit;
+}
+
 /* ─── Student List ─── */
 function StudentList({ sessionId, capacity, sessionMeta }: {
   sessionId: string;
   capacity?: number;
   sessionMeta?: { className: string; date: string; start: string; end: string; instructor: string };
 }) {
-  const { reservations, members, sessions, addReservation, updateReservationStatus, canBook } = useStore();
+  const { reservations, members, sessions, packages, addReservation, updateReservationStatus, canBook } = useStore();
   const rows = reservations
     .filter((r) => r.sessionId === sessionId)
     .map((r) => ({ ...r, memberInfo: members.find((m) => m.id === r.memberId) }));
@@ -492,7 +500,7 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
           onClose={() => setProxyOpen(false)}
           onConfirm={handleConfirmProxy}
           availableMembers={availableMembers}
-          getEligibility={(member) => currentSession ? canBook(member, currentSession) : { ok: false, reason: "排课尚未保存", benefit: "无" }}
+          getEligibility={(member) => currentSession ? canBook(member, currentSession) : { ok: false, reason: "排课尚未保存", benefit: "无", label: "" }}
           session={{ ...sessionMeta, capacity: capacity ?? 999, bookedCount: activeCount }}
         />
       )}
@@ -544,7 +552,7 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
                       <span className="ml-1.5 text-[10px] text-emerald-600 bg-emerald-100 px-1 py-0.5 rounded">新增</span>
                     )}
                   </div>
-                  <div className="text-xs text-stone-400 truncate">{r.memberInfo?.monthlyStatus}{r.memberInfo?.privateRemaining ? ` · 私教 ${r.memberInfo.privateRemaining} 次` : ""} · {r.memberInfo?.phone}</div>
+                  <div className="text-xs text-stone-400 truncate">{rosterBenefit(r, packages)} · {r.memberInfo?.phone}</div>
                 </div>
                 <div className="relative shrink-0">
                   <button

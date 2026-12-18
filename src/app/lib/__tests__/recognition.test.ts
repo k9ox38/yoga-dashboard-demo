@@ -51,7 +51,7 @@ describe("private sessions are earned at 签到", () => {
   });
 
   it("签到 moves exactly one session's value from 预收余额 into today's 消课", () => {
-    const checkedIn = applyBookingStatus(linXiao, r11, "已确认", "已签到");
+    const checkedIn = applyBookingStatus(linXiao, r11, "已确认", "已签到", packageProducts);
     const after = replace(members, checkedIn);
     expect(checkedIn.frozen).toBe(0);
     expect(checkedIn.privateRemaining).toBe(linXiao.privateRemaining);
@@ -61,13 +61,13 @@ describe("private sessions are earned at 签到", () => {
 
   it("booking holds a session without earning it, and cancelling or 未到 gives it back", () => {
     const booking = { benefit: "扣次 1 次" as const, cardId: "M000128-private" };
-    const booked = applyBookingStatus(linXiao, booking, null, "已确认");
+    const booked = applyBookingStatus(linXiao, booking, null, "已确认", packageProducts);
     expect(booked.privateRemaining).toBe(linXiao.privateRemaining - 1);
     expect(booked.frozen).toBe(linXiao.frozen + 1);
     expect(booked.cards.find((card) => card.id === booking.cardId)?.remainingSessions).toBe(linXiao.privateRemaining - 1);
     expect(privateValue(replace(members, booked))).toBe(privateValue(members));
     for (const status of ["已取消", "未到"] as const) {
-      const released = applyBookingStatus(booked, booking, "已确认", status);
+      const released = applyBookingStatus(booked, booking, "已确认", status, packageProducts);
       expect(released.privateRemaining, status).toBe(linXiao.privateRemaining);
       expect(released.frozen, status).toBe(linXiao.frozen);
       expect(released.cards, status).toEqual(linXiao.cards);
@@ -75,10 +75,10 @@ describe("private sessions are earned at 签到", () => {
   });
 
   it("undoing a 签到 holds the session again; a 月卡 booking never touches sessions", () => {
-    const used = applyBookingStatus(linXiao, r11, "已确认", "已签到");
-    expect(applyBookingStatus(used, r11, "已签到", "已确认")).toMatchObject({ frozen: linXiao.frozen, privateRemaining: linXiao.privateRemaining });
+    const used = applyBookingStatus(linXiao, r11, "已确认", "已签到", packageProducts);
+    expect(applyBookingStatus(used, r11, "已签到", "已确认", packageProducts)).toMatchObject({ frozen: linXiao.frozen, privateRemaining: linXiao.privateRemaining });
     const monthly = reservations.find((item) => item.id === "r1")!;
-    expect(applyBookingStatus(linXiao, monthly, "已确认", "已签到")).toBe(linXiao);
+    expect(applyBookingStatus(linXiao, monthly, "已确认", "已签到", packageProducts)).toBe(linXiao);
   });
 });
 
@@ -103,7 +103,7 @@ describe("the report model", () => {
   });
 
   it("a private 签到 raises this month's 消课 by exactly ¥320, and only for 私教", () => {
-    const after = build(replace(members, applyBookingStatus(linXiao, r11, "已确认", "已签到")), withStatus("r11", "已签到"));
+    const after = build(replace(members, applyBookingStatus(linXiao, r11, "已确认", "已签到", packageProducts)), withStatus("r11", "已签到"));
     expect(after.figures(month).recognised - before.figures(month).recognised).toBe(320);
     const group = { type: "小班课" as const, coach: ALL_COACHES };
     expect(after.figures(month, group).recognised).toBe(before.figures(month, group).recognised);

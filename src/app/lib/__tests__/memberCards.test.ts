@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { members, packageProducts, type Member } from "../../components/data";
+import { classSessions, classTemplates, members, packageProducts, reservations, type Member, type Reservation } from "../../components/data";
 import { demoOrders } from "../demoCommerce";
 import { isMonthlyBookable } from "../cardStatus";
 import { addDays, localDate } from "../dates";
 import { prepaidBalance, prepaidByMember } from "../reportMetrics";
-import { cardForOrder, grantCard, refundCard, withOrderCards } from "../memberCards";
+import { applyBookingStatus, bookingEligibility, cardForOrder, chargeForBooking, grantCard, groupPackFor, refundCard, withOrderCards } from "../memberCards";
+import { recognitionOn } from "../recognition";
 
 // Seed members are dated from the real today, so these tests are too.
 const today = localDate();
@@ -128,8 +129,13 @@ describe("seed class-pack cards", () => {
     expect(passLinks).toHaveLength(linked);
   });
 
-  it("leave passes, private packs and 预收余额 as they were", () => {
-    expect(balance(seeded)).toEqual(balance(members));
+  it("leave passes and private packs as they were, and add their unused classes to 预收余额", () => {
+    const before = balance(members);
+    const after = balance(seeded);
+    expect({ ...after, total: after.total - after.packValue, packSessions: 0, packValue: 0 }).toEqual(before);
+    const unused = seeded.flatMap((m) => m.cards).filter((card) => ["p1", "p2", "p3"].includes(card.packageId) && !card.refunded);
+    expect(after.packSessions).toBe(unused.reduce((sum, card) => sum + (card.remainingSessions ?? 0), 0));
+    expect(after.packValue).toBeGreaterThan(0);
     const unlinked = (cards: Member["cards"]) => cards.map(({ orderId: _orderId, purchasedAt: _purchasedAt, ...rest }) => rest);
     seeded.forEach((m, index) => expect(unlinked(m.cards.slice(0, members[index].cards.length))).toEqual(unlinked(members[index].cards)));
   });
@@ -144,5 +150,67 @@ describe("seed class-pack cards", () => {
     expect(after.privateRemaining).toBe(owner.privateRemaining);
     expect(after.monthlyStatus).toBe(owner.monthlyStatus);
     expect(after.expiry).toBe(owner.expiry);
+  });
+});
+
+describe("小班课 bookings from a class pack", () => {
+  const seeded = withOrderCards(members, demoOrders, packageProducts, today);
+  const who = (id: string) => seeded.find((m) => m.id === id)!;
+  const groupClassToday = { date: today, format: "团课" as const };
+  const context = { packages: packageProducts, reservations, today };
+
+  it("a member with no valid pass books a group class from their class pack", () => {
+    const zhouNing = who("M000130");
+    expect(isMonthlyBookable(zhouNing, today)).toBe(false);
+    const pack = groupPackFor(zhouNing, packageProducts, today)!;
+    expect(pkg(pack.packageId).name).toBe("10 节课时包");
+    const result = bookingEligibility(zhouNing, groupClassToday, context);
+    expect(result).toMatchObject({ ok: true, benefit: "扣次 1 次", label: `扣次 1 次 · 10 节课时包（剩余 ${pack.remainingSessions} 次）` });
+    expect(result.note).toBeUndefined();
+    expect(chargeForBooking(zhouNing, packageProducts, "团课", today)).toEqual({ cardId: pack.id, value: 120 });
+  });
+
+  it("a pass pays for one group class a day; a class pack pays for the next", () => {
+    // 林晓 has a 月卡 booking today (r1) and a 10 节课时包.
+    const linXiao = who("M000128");
+    expect(bookingEligibility(linXiao, { date: addDays(today, 1), format: "团课" }, context)).toMatchObject({ ok: true, benefit: "月卡权益" });
+    const second = bookingEligibility(linXiao, groupClassToday, context);
+    expect(second).toMatchObject({ ok: true, benefit: "扣次 1 次" });
+    expect(second.note).toBe("月卡当天已约 1 节小班课（每天最多 1 节），本节从课时包扣次");
+    // Cancelling the 月卡 booking frees the day again.
+    const cancelled = reservations.map((item) => item.id === "r1" ? { ...item, status: "已取消" as const } : item);
+    expect(bookingEligibility(linXiao, groupClassToday, { ...context, reservations: cancelled }).benefit).toBe("月卡权益");
+    // 吴桐 was marked 缺席 today on her 月卡 and her only class pack was refunded.
+    expect(bookingEligibility(who("M000137"), groupClassToday, context)).toMatchObject({ ok: false, reason: "月卡当天已约 1 节小班课" });
+  });
+
+  it("no valid pass and no class pack means no group booking", () => {
+    expect(bookingEligibility(who("M000131"), groupClassToday, context)).toMatchObject({ ok: false, benefit: "无", reason: "无有效月卡或课时包" });
+    expect(bookingEligibility(who("M000133"), { date: today, format: "私教" }, context)).toMatchObject({ ok: false, reason: "私教次数不足" });
+  });
+
+  it("booking holds a class on the pack, 签到 moves its value from 预收余额 into 消课, and cancelling or 缺席 gives it back", () => {
+    const zhouNing = who("M000130");
+    const pack = groupPackFor(zhouNing, packageProducts, today)!;
+    const left = pack.remainingSessions!;
+    const booking = { benefit: "扣次 1 次" as const, cardId: pack.id };
+    const card = (m: Member) => m.cards.find((item) => item.id === pack.id)!;
+
+    const booked = applyBookingStatus(zhouNing, booking, null, "已确认", packageProducts);
+    expect(card(booked)).toMatchObject({ remainingSessions: left - 1, heldSessions: 1 });
+    expect(booked).toMatchObject({ privateRemaining: zhouNing.privateRemaining, frozen: zhouNing.frozen });
+    expect(balance(replace(seeded, booked))).toEqual(balance(seeded));
+
+    const used = applyBookingStatus(booked, booking, "已确认", "已签到", packageProducts);
+    expect(card(used)).toMatchObject({ remainingSessions: left - 1, heldSessions: 0 });
+    expect(balance(seeded).packValue - balance(replace(seeded, used)).packValue).toBe(120);
+    const checkIn: Reservation = { id: "rx", member: "周宁", memberId: zhouNing.id, sessionId: "s2", className: "舒缓基础", date: today, time: "09:30", status: "已签到", benefit: "扣次 1 次", bookedAt: today, cardId: pack.id, chargeValue: 120 };
+    const source = { members: replace(seeded, used), packages: packageProducts, reservations: [...reservations, checkIn], sessions: classSessions, templates: classTemplates };
+    expect(recognitionOn(today, source).groupPacks).toEqual({ sessions: 1, amount: 120 });
+
+    for (const status of ["已取消", "未到"] as const) {
+      const released = applyBookingStatus(booked, booking, "已确认", status, packageProducts);
+      expect(card(released), status).toMatchObject({ remainingSessions: left, heldSessions: 0 });
+    }
   });
 });

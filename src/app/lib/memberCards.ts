@@ -1,6 +1,7 @@
-import { addDays, daysBetween } from "./dates";
-import { computeMonthlyStatus } from "./cardStatus";
-import type { CardKind, Member, MemberActivity, MemberCard, PackageProduct, Reservation } from "../components/data";
+import { addDays, daysBetween, localDate } from "./dates";
+import { computeMonthlyStatus, isMonthlyBookable } from "./cardStatus";
+import { holdsSeat } from "./liveClasses";
+import type { CardKind, ClassFormat, Member, MemberActivity, MemberCard, PackageProduct, Reservation } from "../components/data";
 import type { DemoOrder } from "./demoCommerce";
 
 /*
@@ -77,7 +78,7 @@ export function cardForOrder(member: Member | undefined, order: Pick<DemoOrder, 
 
 /** What is left on a card, for dialogs: 剩余 3/10 次 or 有效期至 2027-01-07. */
 export function cardBalanceText(card: MemberCard, product?: PackageProduct): string {
-  if (product?.type === "class_pack") return `剩余 ${card.remainingSessions ?? 0}/${card.totalSessions ?? product.sessions ?? 0} 次`;
+  if (product?.type === "class_pack") return `剩余 ${card.remainingSessions ?? 0}/${card.totalSessions ?? product.sessions ?? 0} 次${card.heldSessions ? ` · 预约冻结 ${card.heldSessions} 次` : ""}`;
   if (!card.activatedAt) return "待激活";
   return card.expireAt ? `有效期至 ${card.expireAt}` : "长期有效";
 }
@@ -181,17 +182,96 @@ export function withOrderCards(members: Member[], orders: DemoOrder[], packages:
   });
 }
 
-/* ─── Private bookings ───────────────────────────── */
+/* ─── Bookings ───────────────────────────────────── */
 
-/** The card a 扣次 booking takes its session from, and what one session is worth. */
-export function chargeForBooking(member: Member, packages: PackageProduct[]): { cardId: string; value: number } | undefined {
+/** A 小班课 class pack (such as 10 节课时包), as opposed to a pass or a private pack. */
+export const isGroupPack = (product?: PackageProduct): product is PackageProduct =>
+  product?.type === "class_pack" && product.scope !== "private";
+
+/**
+ * The 小班课 class pack a booking draws on: not refunded, frozen or expired, with a class left.
+ * The one that expires first goes first, then the oldest.
+ */
+export function groupPackFor(member: Member, packages: PackageProduct[], today: string = localDate()): MemberCard | undefined {
+  return member.cards
+    .filter((card) => isGroupPack(packages.find((product) => product.id === card.packageId))
+      && !card.refunded && !card.frozen && (card.remainingSessions ?? 0) > 0 && (!card.expireAt || card.expireAt >= today))
+    .sort((a, b) => (a.expireAt ?? "9999").localeCompare(b.expireAt ?? "9999") || a.purchasedAt.localeCompare(b.purchasedAt))[0];
+}
+
+/**
+ * The card a 扣次 booking takes its session from, and what one session is worth: the member's
+ * private pack for a 私教 session, their 小班课 class pack for a group class.
+ */
+export function chargeForBooking(
+  member: Member,
+  packages: PackageProduct[],
+  format: ClassFormat = "私教",
+  today: string = localDate(),
+): { cardId: string; value: number } | undefined {
   const productOf = (card: MemberCard) => packages.find((product) => product.id === card.packageId);
   const usable = (card: MemberCard) => !card.refunded && (card.remainingSessions ?? 0) > 0;
-  const card = member.cards.find((item) => item.packageId === member.privatePackageId && usable(item))
-    ?? member.cards.find((item) => productOf(item)?.scope === "private" && usable(item));
+  const card = format === "团课"
+    ? groupPackFor(member, packages, today)
+    : member.cards.find((item) => item.packageId === member.privatePackageId && usable(item))
+      ?? member.cards.find((item) => productOf(item)?.scope === "private" && usable(item));
   if (!card) return undefined;
   const product = productOf(card);
   return { cardId: card.id, value: product?.sessions ? product.price / product.sessions : 0 };
+}
+
+export type BookingEligibility = {
+  ok: boolean;
+  reason: string;
+  benefit: Reservation["benefit"];
+  /** What the booking will use, for the booking forms: 月卡权益, or 扣次 1 次 and what is left. */
+  label: string;
+  /** Why a 小班课 is paid from a class pack although the member has a pass. */
+  note?: string;
+};
+
+/**
+ * Whether a member can book a class, and what pays for it. A 私教 session comes out of the private
+ * pack. A 小班课 uses the member's pass while it is valid and has a class left for that day
+ * (月卡 and 季卡 allow one a day); otherwise one class comes out of a 小班课 class pack.
+ */
+export function bookingEligibility(
+  member: Member,
+  session: { date: string; format: ClassFormat },
+  { packages, reservations, today = localDate() }: { packages: PackageProduct[]; reservations: Reservation[]; today?: string },
+): BookingEligibility {
+  if (session.format === "私教") {
+    return member.privateRemaining > 0 && !member.privateFrozen
+      ? { ok: true, reason: "", benefit: "扣次 1 次", label: `扣次 1 次（剩余 ${member.privateRemaining} 次）` }
+      : { ok: false, reason: "私教次数不足", benefit: "无", label: "" };
+  }
+  const passBookable = isMonthlyBookable(member, today);
+  const dailyLimit = packages.find((item) => item.id === member.monthlyPackageId)?.dailyLimit;
+  const passBookedThatDay = reservations.filter((item) =>
+    item.memberId === member.id && item.date === session.date && item.benefit === "月卡权益" && holdsSeat(item.status)).length;
+  const dayUsed = passBookable && dailyLimit != null && passBookedThatDay >= dailyLimit;
+  if (passBookable && !dayUsed) return { ok: true, reason: "", benefit: "月卡权益", label: "月卡权益" };
+
+  const pack = groupPackFor(member, packages, today);
+  const dayUsedText = `月卡当天已约 ${passBookedThatDay} 节小班课`;
+  if (pack) {
+    const name = packages.find((item) => item.id === pack.packageId)?.name ?? "课时包";
+    return {
+      ok: true,
+      reason: "",
+      benefit: "扣次 1 次",
+      label: `扣次 1 次 · ${name}（剩余 ${pack.remainingSessions ?? 0} 次）`,
+      ...(dayUsed ? { note: `${dayUsedText}（每天最多 ${dailyLimit} 节），本节从课时包扣次` } : {}),
+    };
+  }
+  return { ok: false, reason: dayUsed ? dayUsedText : "无有效月卡或课时包", benefit: "无", label: "" };
+}
+
+/** The pack a 扣次 booking draws on, by name (such as 10 节课时包). */
+export function bookingPackName(booking: Pick<Reservation, "benefit" | "cardId">, member: Member | undefined, packages: PackageProduct[]): string | undefined {
+  if (booking.benefit !== "扣次 1 次" || !booking.cardId) return undefined;
+  const card = member?.cards.find((item) => item.id === booking.cardId);
+  return packages.find((item) => item.id === card?.packageId)?.name;
 }
 
 type Hold = "reserved" | "used" | "released";
@@ -204,12 +284,16 @@ const HOLD: Record<Hold, [number, number]> = { reserved: [-1, 1], used: [-1, 0],
  * Moves a 扣次 booking from one status to another (`from` = null for a new booking). Booking holds
  * a session (可用 → 预约冻结), 签到 uses it up, and cancelling or 未到 gives it back: the member page's
  * "完成上课后扣次；取消或缺席不扣次". A session from a refunded card is not given back.
+ *
+ * A private session moves the member's private balance (可用 and 预约冻结) along with its card. A
+ * 小班课 class pack keeps its own count on the card (`remainingSessions` and `heldSessions`).
  */
 export function applyBookingStatus(
   member: Member,
   booking: Pick<Reservation, "benefit" | "cardId">,
   from: Reservation["status"] | null,
   to: Reservation["status"],
+  packages: PackageProduct[],
 ): Member {
   if (booking.benefit !== "扣次 1 次") return member;
   const [availableFrom, heldFrom] = HOLD[holdOf(from)];
@@ -218,6 +302,16 @@ export function applyBookingStatus(
   const available = card?.refunded ? 0 : availableTo - availableFrom;
   const held = heldTo - heldFrom;
   if (!available && !held) return member;
+  if (card && isGroupPack(packages.find((product) => product.id === card.packageId))) {
+    return {
+      ...member,
+      cards: member.cards.map((item) => item.id === card.id ? {
+        ...item,
+        remainingSessions: Math.max(0, (item.remainingSessions ?? 0) + available),
+        heldSessions: Math.max(0, (item.heldSessions ?? 0) + held),
+      } : item),
+    };
+  }
   return {
     ...member,
     privateRemaining: Math.max(0, member.privateRemaining + available),

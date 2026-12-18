@@ -231,6 +231,8 @@ describe("finance", () => {
     const balance = prepaidBalance(members, packageProducts, today);
     expect(Math.round(sum(rows.map((row) => row.privateValue)))).toBe(balance.privateValue);
     expect(Math.round(sum(rows.map((row) => row.passValue)))).toBe(balance.passValue);
+    expect(Math.round(sum(rows.map((row) => row.packValue)))).toBe(balance.packValue);
+    expect(sum(rows.map((row) => row.packSessions))).toBe(balance.packSessions);
     expect(sum(rows.map((row) => row.privateSessions))).toBe(balance.privateSessions);
     expect(rows.filter((row) => row.passName).length).toBe(balance.activePasses);
     expect(rows.map((row) => row.total)).toEqual([...rows.map((row) => row.total)].sort((a, b) => b - a));

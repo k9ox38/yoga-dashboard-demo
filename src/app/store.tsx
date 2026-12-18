@@ -19,22 +19,18 @@ import {
   type Reservation,
 } from "./components/data";
 import { addDays, localDate, localDateTime } from "./lib/dates";
-import { computeMonthlyStatus, isMonthlyBookable } from "./lib/cardStatus";
+import { computeMonthlyStatus } from "./lib/cardStatus";
 import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoReconRecord, type PayChannel } from "./lib/demoCommerce";
-import { applyBookingStatus, bookingActivity, cardForOrder, chargeForBooking, grantCard, memberActivity, refundCard, withOrderCards } from "./lib/memberCards";
+import { applyBookingStatus, bookingActivity, bookingEligibility, cardForOrder, chargeForBooking, grantCard, memberActivity, refundCard, withOrderCards, type BookingEligibility } from "./lib/memberCards";
 import { holdsSeat } from "./lib/liveClasses";
+
+export type { BookingEligibility };
 
 type ModalState =
   | { kind: "none" }
   | { kind: "class"; editing: ClassTemplate | null }
   | { kind: "session"; editing: ClassSession | null; preselect?: string; date?: string; start?: string; end?: string; instructor?: string }
   | { kind: "instructor"; editing: Instructor | null };
-
-export type BookingEligibility = {
-  ok: boolean;
-  reason: string;
-  benefit: Reservation["benefit"];
-};
 
 export type Store = {
   templates: ClassTemplate[];
@@ -113,17 +109,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     sessions.forEach((s) => { m[s.classId] = (m[s.classId] ?? 0) + 1; });
     return m;
   }, [sessions]);
-  const canBook = (member: Member, session: ClassSession): BookingEligibility => {
-    const template = templates.find((item) => item.id === session.classId);
-    if (template?.format === "私教") {
-      return member.privateRemaining > 0 && !member.privateFrozen
-        ? { ok: true, reason: "", benefit: "扣次 1 次" }
-        : { ok: false, reason: "私教次数不足", benefit: "无" };
-    }
-    return isMonthlyBookable(member)
-      ? { ok: true, reason: "", benefit: "月卡权益" }
-      : { ok: false, reason: "无有效月卡", benefit: "无" };
-  };
+  const formatOf = (session?: ClassSession) => templates.find((item) => item.id === session?.classId)?.format ?? "团课";
+  const canBook = (member: Member, session: ClassSession): BookingEligibility =>
+    bookingEligibility(member, { date: session.date, format: formatOf(session) }, { packages, reservations });
 
   /** A class's 已约 count includes its named bookings, so booking or cancelling one moves it. */
   const changeBooked = (sessionId: string, delta: number) =>
@@ -310,14 +298,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         };
       })),
     addReservation: (reservation) => {
-      // A 扣次 booking holds a session from the member's private pack until 签到.
+      // A 扣次 booking holds a session until 签到: from the private pack for a 私教 session, from a
+      // 小班课 class pack for a group class.
       const member = members.find((item) => item.id === reservation.memberId);
-      const charge = reservation.benefit === "扣次 1 次" && member ? chargeForBooking(member, packages) : undefined;
+      const format = formatOf(sessions.find((item) => item.id === reservation.sessionId));
+      const charge = reservation.benefit === "扣次 1 次" && member ? chargeForBooking(member, packages, format) : undefined;
       const booking = charge ? { ...reservation, cardId: charge.cardId, chargeValue: charge.value } : reservation;
       setReservations((prev) => [booking, ...prev]);
       if (holdsSeat(booking.status)) changeBooked(booking.sessionId, 1);
       setMembers((prev) => prev.map((item) => item.id === booking.memberId ? {
-        ...applyBookingStatus(item, booking, null, booking.status),
+        ...applyBookingStatus(item, booking, null, booking.status, packages),
         activities: [createActivity({ description: `代约课程：${booking.className}`, actor: "管理员" }), ...item.activities],
       } : item));
     },
@@ -325,7 +315,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const target = reservations.find((reservation) => reservation.id === id);
       if (!target || target.status === status) return;
       setMembers((current) => current.map((member) => member.id === target.memberId ? {
-        ...applyBookingStatus(member, target, target.status, status),
+        ...applyBookingStatus(member, target, target.status, status, packages),
         activities: [createActivity({ description: bookingActivity(target.className, target.status, status, target.chargeValue), actor: "管理员" }), ...member.activities],
       } : member));
       setReservations((prev) => prev.map((reservation) => reservation.id === id ? { ...reservation, status } : reservation));

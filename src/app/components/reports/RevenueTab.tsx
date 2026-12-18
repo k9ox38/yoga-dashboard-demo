@@ -55,7 +55,7 @@ export function buildRevenueReport(input: {
   const ticket = (orderCount: number, amount: number) => (orderCount ? amount / orderCount : null);
   const refundRate = (refund: number, amount: number) => (amount ? Math.round((refund / amount) * 1000) / 10 : 0);
   // The live balance, narrowed to the course type when one is picked.
-  const balance = type === "私教" ? prepaid.privateValue : type === "小班课" ? prepaid.passValue : prepaid.total;
+  const balance = type === "私教" ? prepaid.privateValue : type === "小班课" ? prepaid.passValue + prepaid.packValue : prepaid.total;
   const pace = monthlyPace(series);
   const coverage = (amount: number) => (pace ? Math.round((amount / pace) * 10) / 10 : null);
   const balanceMonths = coverage(balance);
@@ -93,8 +93,8 @@ export function buildRevenueReport(input: {
     ["课时包签到", Math.round(input.todayRecognition.groupPacks.amount)],
     [],
     ["预收余额（实时）", prepaid.total],
-    ["会员", "私教剩余节数", "私教金额", "卡种", "剩余天数", "卡金额", "合计"],
-    ...prepaidMembers.map((row) => [row.name, row.privateSessions, Math.round(row.privateValue), row.passName ?? "—", row.passPending ? "待激活" : row.passDaysLeft ?? "—", Math.round(row.passValue), Math.round(row.total)]),
+    ["会员", "私教剩余节数", "私教金额", "卡种", "剩余天数", "卡金额", "课时包剩余节数", "课时包金额", "合计"],
+    ...prepaidMembers.map((row) => [row.name, row.privateSessions, Math.round(row.privateValue), row.passName ?? "—", row.passPending ? "待激活" : row.passDaysLeft ?? "—", Math.round(row.passValue), row.packSessions, Math.round(row.packValue), Math.round(row.total)]),
   ];
 
   return {
@@ -114,7 +114,7 @@ const revenueMetrics = (ledgerFrom: string): Array<[string, string]> => [
   ["现金收入", "销售额 − 已退款金额（按退款日计；退款中的订单确认后才扣除）"],
   ["消课确认收入", "月卡/季卡按有效天数逐日确认（售价 ÷ 有效天数）；私教与课时包按签到确认（售价 ÷ 节数），预约、取消、缺席不确认"],
   ["净增预收", "现金收入 − 消课确认收入"],
-  ["预收余额", "私教未上课节数（可用 + 预约冻结）× 单节价 + 有效月卡/季卡未使用天数折算"],
+  ["预收余额", "私教与课时包未上课节数（可用 + 预约冻结）× 单节价 + 有效月卡/季卡未使用天数折算"],
   ["客单价", "销售额 ÷ 已支付订单数"],
 ];
 
@@ -205,11 +205,13 @@ function MonthlyFinance({ months, ledgerFrom }: { months: FinanceMonth[]; ledger
 
 function PrepaidBreakdown({ report, onMembers }: { report: RevenueReport; onMembers: () => void }) {
   const { prepaid } = report;
-  const privateShare = prepaid.total ? Math.round((prepaid.privateValue / prepaid.total) * 100) : 0;
+  const share = (value: number) => (prepaid.total ? (value / prepaid.total) * 100 : 0);
+  const privateShare = Math.round(share(prepaid.privateValue));
   const top = report.prepaidMembers.slice(0, 5);
   const detail = (row: PrepaidMember) => [
     row.privateSessions ? `私教剩 ${row.privateSessions} 节` : "",
     row.passName ? `${row.passName}${row.passPending ? "待激活" : ` 剩 ${row.passDaysLeft} 天`}` : "",
+    row.packSessions ? `课时包剩 ${row.packSessions} 节` : "",
   ].filter(Boolean).join(" · ");
   return (
     <section className={`${cardClass} flex flex-col overflow-hidden`}>
@@ -217,12 +219,14 @@ function PrepaidBreakdown({ report, onMembers }: { report: RevenueReport; onMemb
       <div className="px-5 pt-4">
         <div className="text-[28px] font-semibold leading-none tabular-nums tracking-tight">{yuan(prepaid.total)}</div>
         <div className="mt-4 flex h-3 gap-0.5 overflow-hidden rounded-full bg-stone-100">
-          <div className="bg-amber-600" style={{ width: `${privateShare}%` }} />
-          <div className="flex-1 bg-emerald-700" />
+          <div className="bg-amber-600" style={{ width: `${share(prepaid.privateValue)}%` }} />
+          <div className="bg-emerald-700" style={{ width: `${share(prepaid.passValue)}%` }} />
+          <div className="flex-1 bg-emerald-400" />
         </div>
         <div className="mt-3 space-y-1.5 text-xs text-stone-600">
           <div className="flex justify-between gap-3"><span className="flex items-center gap-1.5"><i className="size-2.5 rounded-sm bg-amber-600" />私教剩余 {prepaid.privateSessions} 节</span><span className="tabular-nums">{yuan(prepaid.privateValue)}</span></div>
           <div className="flex justify-between gap-3"><span className="flex items-center gap-1.5"><i className="size-2.5 rounded-sm bg-emerald-700" />月卡 / 季卡 {prepaid.activePasses} 张未用天数</span><span className="tabular-nums">{yuan(prepaid.passValue)}</span></div>
+          <div className="flex justify-between gap-3"><span className="flex items-center gap-1.5"><i className="size-2.5 rounded-sm bg-emerald-400" />小班课时包剩余 {prepaid.packSessions} 节</span><span className="tabular-nums">{yuan(prepaid.packValue)}</span></div>
         </div>
         <Insight>{report.prepaidMonths == null ? `预收余额中私教占 ${privateShare}%` : `预收余额约等于 ${report.prepaidMonths} 个月的消课确认收入，其中私教占 ${privateShare}%`}，需要排够私教课，会员才能在有效期内用完。</Insight>
         <TodayRecognition today={report.today} />
@@ -341,7 +345,7 @@ function TodayRecognition({ today }: { today: DayRecognition }) {
         <div className="flex justify-between gap-3"><span>私教签到 {privateClasses.sessions} 节{privateClasses.waiting ? ` · 待签到 ${privateClasses.waiting} 节` : ""}</span><span className="tabular-nums">{yuan(privateClasses.amount)}</span></div>
         {groupPacks.sessions > 0 && <div className="flex justify-between gap-3"><span>课时包签到 {groupPacks.sessions} 节</span><span className="tabular-nums">{yuan(groupPacks.amount)}</span></div>}
       </div>
-      <p className="mt-2 text-[11px] leading-4 text-stone-500">私教课签到后确认收入，并从预收余额中扣除；取消或缺席不扣次。</p>
+      <p className="mt-2 text-[11px] leading-4 text-stone-500">私教课与课时包小班课签到后确认收入，并从预收余额中扣除；取消或缺席不扣次。</p>
     </div>
   );
 }

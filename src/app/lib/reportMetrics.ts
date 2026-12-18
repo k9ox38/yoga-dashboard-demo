@@ -1,5 +1,6 @@
 import { addDays, daysBetween, localDate, parseLocalDate } from "./dates";
 import { computeMonthlyStatus, isMonthlyBookable } from "./cardStatus";
+import { isGroupPack } from "./memberCards";
 import type { ClassSession, ClassTemplate, Member, PackageProduct } from "../components/data";
 import type { DemoOrder, DemoReconRecord } from "./demoCommerce";
 
@@ -168,6 +169,9 @@ export type PrepaidBalance = {
   privateValue: number;
   activePasses: number;
   passValue: number;
+  /** Unused classes on 小班课 class packs (可用 + 预约冻结). */
+  packSessions: number;
+  packValue: number;
 };
 
 export type PrepaidMember = {
@@ -181,6 +185,9 @@ export type PrepaidMember = {
   passDaysLeft?: number;
   passPending: boolean;
   passValue: number;
+  packSessions: number;
+  /** Unrounded, like privateValue. */
+  packValue: number;
   total: number;
 };
 
@@ -221,26 +228,40 @@ export function prepaidByMember(members: Member[], packages: PackageProduct[], t
         passName ??= pass.name;
       }
       if (passDaysLeft != null) passPending = false;
-      if (!privateSessions && !passName) return [];
-      return [{ id: member.id, name: member.name, privateSessions, privateValue, passName, passDaysLeft, passPending, passValue, total: privateValue + passValue }];
+      // 小班课 class packs: classes not yet used (booked ones included) at the pack's price per class.
+      let packSessions = 0;
+      let packValue = 0;
+      for (const card of member.cards) {
+        const pack = product(card.packageId);
+        if (!isGroupPack(pack) || !pack.sessions || card.refunded || (card.expireAt && card.expireAt < today)) continue;
+        const unusedClasses = (card.remainingSessions ?? 0) + (card.heldSessions ?? 0);
+        packSessions += unusedClasses;
+        packValue += (pack.price / pack.sessions) * unusedClasses;
+      }
+      if (!privateSessions && !passName && !packSessions) return [];
+      return [{ id: member.id, name: member.name, privateSessions, privateValue, passName, passDaysLeft, passPending, passValue, packSessions, packValue, total: privateValue + passValue + packValue }];
     })
     .sort((a, b) => b.total - a.total);
 }
 
 /**
- * Unearned balance still owed to members: unused private sessions (可用 + 预约冻结) at the pack's unit price,
- * plus the unused share of active passes (pending-activation passes count in full).
+ * Unearned balance still owed to members: unused private sessions and 小班课 class-pack classes
+ * (可用 + 预约冻结) at their pack's unit price, plus the unused share of active passes
+ * (pending-activation passes count in full).
  */
 export function prepaidBalance(members: Member[], packages: PackageProduct[], today: string = localDate()): PrepaidBalance {
   const rows = prepaidByMember(members, packages, today);
   const privateValue = Math.round(rows.reduce((sum, row) => sum + row.privateValue, 0));
   const passValue = Math.round(rows.reduce((sum, row) => sum + row.passValue, 0));
+  const packValue = Math.round(rows.reduce((sum, row) => sum + row.packValue, 0));
   return {
-    total: privateValue + passValue,
+    total: privateValue + passValue + packValue,
     privateSessions: rows.reduce((sum, row) => sum + row.privateSessions, 0),
     privateValue,
     activePasses: rows.filter((row) => row.passName).length,
     passValue,
+    packSessions: rows.reduce((sum, row) => sum + row.packSessions, 0),
+    packValue,
   };
 }
 
