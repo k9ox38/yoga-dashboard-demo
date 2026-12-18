@@ -58,6 +58,10 @@ export const holdsSeat = (status: Reservation["status"]) => ACTIVE.includes(stat
 /** `now` is "YYYY-MM-DD HH:MM" (seconds are ignored). */
 const hasStarted = (session: ClassSession, now: string) => `${session.date} ${session.start}` <= now.slice(0, 16);
 
+/** A booking can be marked 缺席 once its class has started, and only while it is still 已确认. */
+export const canMarkAbsent = (booking: Pick<Reservation, "date" | "time" | "status">, now: string) =>
+  booking.status === "已确认" && `${booking.date} ${booking.time}` <= now.slice(0, 16);
+
 export function classesOn(day: string, now: string, { sessions, templates, reservations }: ClassesSource): DayClasses {
   const result: DayClasses = { group: [], laterGroup: 0, private: [], waitingPrivate: 0 };
   const privateByCoach = new Map<string, LivePrivate>();

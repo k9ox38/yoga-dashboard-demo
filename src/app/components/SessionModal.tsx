@@ -11,6 +11,8 @@ import { TimeField } from "./TimeField";
 import { DifficultyInput } from "./Difficulty";
 import { durationMinutes, formatDuration, shiftEnd } from "../lib/time";
 import { DEFAULT_DIFFICULTY, difficultyLabel } from "../lib/difficulty";
+import { localDateTime } from "../lib/dates";
+import { canMarkAbsent } from "../lib/liveClasses";
 
 function makeEmpty(): ClassSession {
   return {
@@ -231,7 +233,7 @@ const STATUS_STYLE: Record<string, string> = {
 };
 
 const STATUS_ACTIONS: Record<string, { label: string; next: string }[]> = {
-  "已确认": [{ label: "签到", next: "已签到" }, { label: "取消", next: "已取消" }],
+  "已确认": [{ label: "签到", next: "已签到" }, { label: "标记缺席", next: "未到" }, { label: "取消", next: "已取消" }],
   "已签到": [{ label: "撤销签到", next: "已确认" }, { label: "取消", next: "已取消" }],
   "已取消": [{ label: "恢复预约", next: "已确认" }],
   "未到":   [{ label: "补签到", next: "已签到" }, { label: "取消", next: "已取消" }],
@@ -555,7 +557,7 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
                     <>
                       <div className="fixed inset-0 z-10" onClick={() => setOpenMenu(null)} />
                       <div className="absolute right-0 top-full mt-1 z-20 bg-white border border-stone-200 rounded-lg shadow-lg overflow-hidden min-w-[96px]">
-                        {(STATUS_ACTIONS[r.status] ?? []).map((action) => (
+                        {(STATUS_ACTIONS[r.status] ?? []).filter((action) => action.next !== "未到" || canMarkAbsent(r, localDateTime())).map((action) => (
                           <button
                             key={action.next}
                             onClick={() => changeStatus(r.id, action.next as Reservation["status"])}

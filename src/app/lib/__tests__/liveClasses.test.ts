@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, instructors, packageProducts, reservations, type ClassSession, type Reservation } from "../../components/data";
 import { addDays, localDate } from "../dates";
-import { classStatus, classesOn, holdsSeat } from "../liveClasses";
+import { canMarkAbsent, classStatus, classesOn, holdsSeat } from "../liveClasses";
 import { ALL_COACHES, coachRows, createSampleModel, type ReportFilter } from "../reportSamples";
 
 // Seed sessions and bookings are dated from the real today, so these tests are too.
@@ -47,6 +47,16 @@ describe("today's classes from 排课 and 预约管理", () => {
     expect(classStatus(session("s2"), noon, source())).toEqual({ kind: "group", started: true, attended: 11, absent: 1, cancelled: 1 });
     expect(classStatus(session("s3"), noon, source())).toMatchObject({ kind: "group", started: false });
     expect(classStatus(session("s11"), noon, source())).toEqual({ kind: "private", status: "已确认" });
+  });
+
+  it("a booking can be marked 缺席 only once its class has started, and only while 已确认", () => {
+    const r1 = reservations.find((item) => item.id === "r1")!;
+    expect(r1).toMatchObject({ time: "07:00", status: "已确认" });
+    expect(canMarkAbsent(r1, at("06:59"))).toBe(false);
+    expect(canMarkAbsent(r1, at("07:00"))).toBe(true);
+    expect(canMarkAbsent(r1, `${addDays(today, 1)} 06:00`)).toBe(true);
+    expect(canMarkAbsent({ ...r1, status: "已签到" }, noon)).toBe(false);
+    expect(canMarkAbsent({ ...r1, status: "未到" }, noon)).toBe(false);
   });
 
   it("only a cancelled booking gives its seat back", () => {
