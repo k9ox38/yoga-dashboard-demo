@@ -334,6 +334,26 @@ export function applyBookingStatus(
   };
 }
 
+/**
+ * A member's 最近上课: the later of the date their record starts with (`baseline`) and their latest
+ * 签到 dated today or earlier. A check-in for a future class doesn't count yet. It is worked out
+ * from the bookings each time, so 撤销签到 falls back to the next latest class rather than to a
+ * date remembered when that one was checked in.
+ */
+export function lastClassDate(
+  baseline: string | undefined,
+  bookings: Array<Pick<Reservation, "memberId" | "date" | "status">>,
+  memberId: string,
+  today: string = localDate(),
+): string | undefined {
+  return bookings.reduce<string | undefined>(
+    (latest, booking) => booking.memberId === memberId && booking.status === "已签到" && booking.date <= today && (!latest || booking.date > latest)
+      ? booking.date
+      : latest,
+    baseline,
+  );
+}
+
 /** How a status change reads in the member's activity log. */
 export function bookingActivity(className: string, from: Reservation["status"], to: Reservation["status"], value?: number): string {
   if (to === "已签到") return `${from === "未到" ? "补签到" : "签到"}：${className}${value ? `，扣 1 次，确认消课 ¥${Math.round(value).toLocaleString()}` : ""}`;

@@ -3,8 +3,8 @@ import { classSessions, classTemplates, members, packageProducts, reservations, 
 import { demoOrders } from "../demoCommerce";
 import { isMonthlyBookable } from "../cardStatus";
 import { addDays, localDate } from "../dates";
-import { prepaidBalance, prepaidByMember } from "../reportMetrics";
-import { applyBookingStatus, bookingEligibility, cardForOrder, chargeForBooking, grantCard, groupPackFor, refundCard, withOrderCards } from "../memberCards";
+import { atRiskMembers, prepaidBalance, prepaidByMember, recentlyActiveMembers } from "../reportMetrics";
+import { applyBookingStatus, bookingEligibility, cardForOrder, chargeForBooking, grantCard, groupPackFor, lastClassDate, refundCard, withOrderCards } from "../memberCards";
 import { recognitionOn } from "../recognition";
 
 // Seed members are dated from the real today, so these tests are too.
@@ -212,5 +212,47 @@ describe("小班课 bookings from a class pack", () => {
       const released = applyBookingStatus(booked, booking, "已确认", status, packageProducts);
       expect(card(released), status).toMatchObject({ remainingSessions: left, heldSessions: 0 });
     }
+  });
+});
+
+describe("签到 moves a member's 最近上课", () => {
+  const qianYa = member("M000145"); // last came 41 days ago
+  const booking = (id: string, date: string, status: Reservation["status"], memberId = qianYa.id): Reservation => ({
+    id, member: "钱雅", memberId, sessionId: "s2", className: "舒缓基础", date, time: "09:30", status, benefit: "扣次 1 次", bookedAt: `${addDays(today, -1)} 10:00`,
+  });
+  const last = (bookings: Reservation[]) => lastClassDate(qianYa.lastClass, bookings, qianYa.id, today);
+
+  it("a check-in today makes today her 最近上课, and 撤销签到 puts the old date back", () => {
+    expect(qianYa.lastClass).toBe(addDays(today, -41));
+    expect(last([booking("a", today, "已签到")])).toBe(today);
+    expect(last([booking("a", today, "已确认")])).toBe(qianYa.lastClass);
+  });
+
+  it("undoing the later of two check-ins falls back to the earlier one, not to the old date", () => {
+    const earlier = booking("a", addDays(today, -3), "已签到");
+    expect(last([earlier, booking("b", today, "已签到")])).toBe(today);
+    expect(last([earlier, booking("b", today, "已确认")])).toBe(addDays(today, -3));
+  });
+
+  it("ignores other members, bookings not checked in, a 补签到 older than her last class and a check-in for a future class", () => {
+    expect(last([
+      booking("other", today, "已签到", "M000128"),
+      booking("absent", today, "未到"),
+      booking("cancelled", today, "已取消"),
+      booking("old", addDays(today, -50), "已签到"),
+      booking("tomorrow", addDays(today, 1), "已签到"),
+    ])).toBe(qianYa.lastClass);
+  });
+
+  it("a member with no earlier class gets one at their first check-in", () => {
+    expect(lastClassDate(undefined, [booking("a", today, "已签到")], qianYa.id, today)).toBe(today);
+    expect(lastClassDate(undefined, [], qianYa.id, today)).toBeUndefined();
+  });
+
+  it("once checked in she leaves the at-risk list and counts as a visit in the last 30 days", () => {
+    const visited = replace(members, { ...qianYa, lastClass: last([booking("a", today, "已签到")]) });
+    expect(atRiskMembers(members, packageProducts, today).some((row) => row.id === qianYa.id)).toBe(true);
+    expect(atRiskMembers(visited, packageProducts, today).some((row) => row.id === qianYa.id)).toBe(false);
+    expect(recentlyActiveMembers(visited, today)).toHaveLength(recentlyActiveMembers(members, today).length + 1);
   });
 });

@@ -21,8 +21,11 @@ import {
 import { addDays, localDate, localDateTime } from "./lib/dates";
 import { computeMonthlyStatus } from "./lib/cardStatus";
 import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoReconRecord, type PayChannel } from "./lib/demoCommerce";
-import { applyBookingStatus, bookingActivity, bookingEligibility, cardForOrder, chargeForBooking, grantCard, memberActivity, refundCard, withOrderCards, type BookingEligibility } from "./lib/memberCards";
+import { applyBookingStatus, bookingActivity, bookingEligibility, cardForOrder, chargeForBooking, grantCard, lastClassDate, memberActivity, refundCard, withOrderCards, type BookingEligibility } from "./lib/memberCards";
 import { holdsSeat } from "./lib/liveClasses";
+
+/** Each member's 最近上课 before any booking in this session was checked in. */
+const seedLastClass = new Map(seedMembers.map((member) => [member.id, member.lastClass]));
 
 export type { BookingEligibility };
 
@@ -314,8 +317,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     updateReservationStatus: (id, status) => {
       const target = reservations.find((reservation) => reservation.id === id);
       if (!target || target.status === status) return;
+      const next = reservations.map((reservation) => reservation.id === id ? { ...reservation, status } : reservation);
       setMembers((current) => current.map((member) => member.id === target.memberId ? {
         ...applyBookingStatus(member, target, target.status, status, packages),
+        // 签到 moves 最近上课 forward; 撤销签到 or 取消 puts it back to the member's previous class.
+        lastClass: lastClassDate(seedLastClass.get(member.id), next, member.id),
         activities: [createActivity({ description: bookingActivity(target.className, target.status, status, target.chargeValue), actor: "管理员" }), ...member.activities],
       } : member));
       setReservations((prev) => prev.map((reservation) => reservation.id === id ? { ...reservation, status } : reservation));
