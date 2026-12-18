@@ -7,7 +7,7 @@ import { DateRangePicker } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
 import { localDateTime } from "../lib/dates";
 import { canCheckIn, canMarkAbsent } from "../lib/liveClasses";
-import { bookingPackName } from "../lib/memberCards";
+import { bookingPackName, withPassActivation } from "../lib/memberCards";
 
 const statusLabels: Record<Reservation["status"], string> = { 已确认: "已预约", 已签到: "已完成", 已取消: "已取消", 未到: "缺席" };
 const statusStyles: Record<Reservation["status"], string> = {
@@ -66,6 +66,11 @@ export function Reservations() {
   const updateStatus = (id: string, status: Reservation["status"]) => {
     const booking = reservations.find((item) => item.id === id);
     const late = booking?.status === "未到";
+    // Whether this 签到 starts the member's 待激活 pass, and until when it then runs.
+    const member = members.find((item) => item.id === booking?.memberId);
+    const before = member?.monthlyActivatedAt;
+    const after = member && withPassActivation(member, reservations.map((item) => item.id === id ? { ...item, status } : item), packages);
+    const passStarts = !before && after?.monthlyActivatedAt ? `，月卡已激活，有效期至 ${after.expiry}` : "";
     updateReservationStatus(id, status);
     const action = status === "已取消" ? "管理员取消预约" : status === "未到" ? "管理员标记缺席" : late ? "管理员补签到" : "管理员签到";
     setAudit((previous) => ({ ...previous, [id]: `${action} · ${new Date().toLocaleString("zh-CN", { hour12: false })}` }));
@@ -75,7 +80,7 @@ export function Reservations() {
       ? `预约已取消${charged ? "，冻结的 1 次已退回会员" : ""}，操作记录已保留（当前页面）。`
       : status === "未到"
         ? `已标记缺席${charged ? "，冻结的 1 次已退回会员，不扣次" : "，月卡权益不受影响"}；出勤统计同步更新。标错了可点「补签到」。`
-        : `${late ? "补签到" : "签到"}成功${charged ? `，已扣 1 次，确认消课收入 ¥${Math.round(booking?.chargeValue ?? 0).toLocaleString()}` : "，预约状态已更新"}。`);
+        : `${late ? "补签到" : "签到"}成功${charged ? `，已扣 1 次，确认消课收入 ¥${Math.round(booking?.chargeValue ?? 0).toLocaleString()}` : passStarts || "，预约状态已更新"}。`);
   };
   const createBooking = (event: FormEvent) => {
     event.preventDefault();

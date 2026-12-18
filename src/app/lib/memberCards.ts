@@ -108,9 +108,7 @@ export function refundCard(
   let next: Member = { ...member, cards };
 
   if (product?.type === "pass") {
-    const current = cards
-      .filter((item) => productOf(item)?.type === "pass" && !item.refunded)
-      .sort((a, b) => b.purchasedAt.localeCompare(a.purchasedAt) || (b.expireAt ?? "").localeCompare(a.expireAt ?? ""))[0];
+    const current = currentPassCard(cards, packages);
     next = current
       ? { ...next, monthlyPackageId: current.packageId, monthlyPurchasedAt: current.purchasedAt, monthlyActivatedAt: current.activatedAt, expiry: current.expireAt, monthlyFrozen: current.frozen, monthlyRefunded: false }
       : { ...next, expiry: undefined, monthlyFrozen: false, monthlyRefunded: true };
@@ -128,6 +126,13 @@ export function refundCard(
   }
   next = { ...next, activities: [memberActivity(`退款：${product?.name ?? "卡包"}${money}${orderSuffix(order)}，卡包已失效`, actor), ...member.activities] };
   return { ...next, monthlyStatus: computeMonthlyStatus(next, today) };
+}
+
+/** The member's current pass: their newest unrefunded one, which the member's 月卡 fields describe. */
+function currentPassCard(cards: MemberCard[], packages: PackageProduct[]): MemberCard | undefined {
+  return cards
+    .filter((item) => packages.find((product) => product.id === item.packageId)?.type === "pass" && !item.refunded)
+    .sort((a, b) => b.purchasedAt.localeCompare(a.purchasedAt) || (b.expireAt ?? "").localeCompare(a.expireAt ?? ""))[0];
 }
 
 const SOLD = new Set<DemoOrder["status"]>(["已支付", "退款中", "已退款"]);
@@ -257,12 +262,23 @@ export function bookingEligibility(
       ? { ok: true, reason: "", benefit: "扣次 1 次", label: `扣次 1 次（剩余 ${member.privateRemaining} 次）` }
       : { ok: false, reason: "私教次数不足", benefit: "无", label: "" };
   }
-  const passBookable = isMonthlyBookable(member, today);
-  const dailyLimit = packages.find((item) => item.id === member.monthlyPackageId)?.dailyLimit;
+  // A pass waiting for its first class (待激活) can pay: that class's 签到 starts it.
+  const passPending = computeMonthlyStatus(member, today) === "待激活" && !member.monthlyFrozen && !member.monthlyRefunded;
+  const passBookable = isMonthlyBookable(member, today) || passPending;
+  const passProduct = packages.find((item) => item.id === member.monthlyPackageId);
+  const dailyLimit = passProduct?.dailyLimit;
   const passBookedThatDay = reservations.filter((item) =>
     item.memberId === member.id && item.date === session.date && item.benefit === "月卡权益" && holdsSeat(item.status)).length;
   const dayUsed = passBookable && dailyLimit != null && passBookedThatDay >= dailyLimit;
-  if (passBookable && !dayUsed) return { ok: true, reason: "", benefit: "月卡权益", label: "月卡权益" };
+  if (passBookable && !dayUsed) {
+    return {
+      ok: true,
+      reason: "",
+      benefit: "月卡权益",
+      label: "月卡权益",
+      ...(passPending ? { note: `${passProduct?.name ?? "月卡"}待激活：签到后从上课当天起算，有效 ${passProduct?.validDays ?? 30} 天` } : {}),
+    };
+  }
 
   const pack = groupPackFor(member, packages, today);
   const dayUsedText = `月卡当天已约 ${passBookedThatDay} 节小班课`;
@@ -352,6 +368,44 @@ export function lastClassDate(
       : latest,
     baseline,
   );
+}
+
+/**
+ * Starts a pass that waits for the member's first class (`startsOnFirstClass`): it runs from the
+ * earliest 月卡权益 class they were checked in to since buying it, for the pass's validDays, the
+ * same span as a pass that starts when bought. It is worked out from the bookings each time, so
+ * undoing that 签到 moves the start to the next class checked in, or back to 待激活. Only the
+ * member's current pass is started this way, and the member's 月卡 fields follow it; passes that
+ * started when bought, and an older pass left waiting behind a newer one, are left alone.
+ */
+export function withPassActivation(
+  member: Member,
+  bookings: Array<Pick<Reservation, "memberId" | "date" | "status" | "benefit">>,
+  packages: PackageProduct[],
+  today: string = localDate(),
+): Member {
+  const current = currentPassCard(member.cards, packages);
+  const validDays = packages.find((product) => product.id === current?.packageId)?.validDays;
+  if (!current?.startsOnFirstClass || !validDays) return member;
+  const activatedAt = bookings
+    .filter((booking) => booking.memberId === member.id && booking.benefit === "月卡权益" && booking.status === "已签到" && booking.date >= current.purchasedAt)
+    .reduce<string | undefined>((first, booking) => !first || booking.date < first ? booking.date : first, undefined);
+  const expireAt = activatedAt ? addDays(activatedAt, validDays) : undefined;
+  if (current.activatedAt === activatedAt && current.expireAt === expireAt) return member;
+  const next = {
+    ...member,
+    cards: member.cards.map((card) => card.id === current.id ? { ...card, activatedAt, expireAt } : card),
+    monthlyActivatedAt: activatedAt,
+    expiry: expireAt,
+  };
+  return { ...next, monthlyStatus: computeMonthlyStatus(next, today) };
+}
+
+/** How a pass starting, moving or going back to 待激活 reads in the member's activity log. */
+export function passActivationText(before: Pick<Member, "monthlyActivatedAt" | "expiry">, after: Pick<Member, "monthlyActivatedAt" | "expiry">): string | undefined {
+  if (before.monthlyActivatedAt === after.monthlyActivatedAt) return undefined;
+  if (!after.monthlyActivatedAt) return "撤销首次签到，月卡恢复待激活";
+  return `${before.monthlyActivatedAt ? "月卡起算日改为" : "首次签到，月卡激活：自"} ${after.monthlyActivatedAt} 起，有效期至 ${after.expiry}`;
 }
 
 /** How a status change reads in the member's activity log. */

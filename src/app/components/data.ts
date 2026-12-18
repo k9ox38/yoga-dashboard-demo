@@ -44,6 +44,11 @@ export type MemberCard = {
   expireAt?: string;
   purchasedAt: string;
   activatedAt?: string;
+  /**
+   * A pass that starts at the member's first class rather than when it was bought (待激活). Its
+   * activatedAt and expireAt are set from the first 签到 it pays for, and cleared if that is undone.
+   */
+  startsOnFirstClass?: boolean;
   frozen: boolean;
   refunded: boolean;
   activities: CardActivity[];
@@ -272,6 +277,7 @@ export const members: Member[] = memberSeeds.map((seed) => {
         expireAt: expiry,
         purchasedAt: monthlyPurchasedAt ?? seedToday,
         activatedAt: monthlyActivatedAt,
+        ...(monthlyActivatedAt ? {} : { startsOnFirstClass: true }),
         frozen: false,
         refunded: false,
         activities: [],
