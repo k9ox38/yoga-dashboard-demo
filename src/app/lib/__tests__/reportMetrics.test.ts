@@ -3,11 +3,15 @@ import { classSessions, classTemplates, members, packageProducts } from "../../c
 import { buildSeedNotices, displayState } from "../../components/Notifications";
 import { isMonthlyBookable } from "../cardStatus";
 import { addDays, localDate } from "../dates";
-import { demoReconRecords } from "../demoCommerce";
+import { demoOrders, demoReconRecords } from "../demoCommerce";
+import { refundCard, withOrderCards } from "../memberCards";
 import {
   AT_RISK_DAYS,
   atRiskMembers,
   dataUpdatedStamp,
+  holdsGroupCard,
+  holdsPrivateCard,
+  membersWithValidCards,
   lowestUpcomingFill,
   pendingRecon,
   periodRange,
@@ -102,5 +106,43 @@ describe("notification seeds", () => {
     expect(displayState(window, "2026-11-20")).toBe("展示中");
     expect(displayState(window, "2026-11-30")).toBe("展示中");
     expect(displayState(window, "2026-12-01")).toBe("已结束");
+  });
+});
+
+describe("小班课 class packs count as valid cards", () => {
+  const today = localDate();
+  const seeded = withOrderCards(members, demoOrders, packageProducts, today);
+  const who = (id: string) => seeded.find((m) => m.id === id)!;
+
+  it("赵清 holds only a 20 节课时包, and counts as holding a valid card", () => {
+    const zhaoQing = who("M000133");
+    expect(zhaoQing.monthlyStatus).toBe("暂无月卡");
+    expect(zhaoQing.privateRemaining).toBe(0);
+    expect(holdsGroupCard(zhaoQing, packageProducts, today)).toBe(true);
+    expect(membersWithValidCards(seeded, packageProducts, today)).toContain(zhaoQing);
+    // Seed members without the order-bought packs: 赵清 holds nothing.
+    expect(membersWithValidCards(members, packageProducts, today).map((m) => m.id)).not.toContain("M000133");
+  });
+
+  it("a refunded pack is not a valid card", () => {
+    const zhaoQing = who("M000133");
+    const pack = zhaoQing.cards.find((card) => card.packageId === "p3")!;
+    const refunded = refundCard(zhaoQing, pack.id, packageProducts, { today, actor: "测试" });
+    expect(holdsGroupCard(refunded, packageProducts, today)).toBe(false);
+    expect(holdsPrivateCard(refunded)).toBe(false);
+  });
+
+  it("every valid member holds a pass, a class pack or private sessions", () => {
+    const valid = membersWithValidCards(seeded, packageProducts, today);
+    expect(valid.length).toBe(membersWithValidCards(members, packageProducts, today).length + 1);
+    for (const member of valid) expect(holdsGroupCard(member, packageProducts, today) || holdsPrivateCard(member), member.name).toBe(true);
+  });
+
+  it("an at-risk member's classes left on a pack show on their row", () => {
+    const qianYa = atRiskMembers(seeded, packageProducts, today).find((row) => row.name === "钱雅")!;
+    const left = who("M000145").cards.filter((card) => card.packageId === "p2").reduce((sum, card) => sum + (card.remainingSessions ?? 0), 0);
+    expect(left).toBeGreaterThan(0);
+    expect(qianYa.cards).toContainEqual({ label: `课时包剩 ${left} 节`, kind: "group" });
+    expect(qianYa.status).toBe("卡包有效");
   });
 });

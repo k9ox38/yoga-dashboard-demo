@@ -22,7 +22,7 @@ import { Textarea } from "./ui/textarea";
 import type { ClassSession, ClassTemplate, Member, Reservation } from "./data";
 import { localDate } from "../lib/dates";
 import { computeMonthlyStatus } from "../lib/cardStatus";
-import { bookingPackName, isGroupPack, type BookingEligibility } from "../lib/memberCards";
+import { bookingPackName, openGroupPacks, type BookingEligibility } from "../lib/memberCards";
 import { MemberCardDrawer, type MemberPackagePreset } from "./MemberCardDrawer";
 import { SelectMenu } from "./SelectMenu";
 import { MemberPurchases } from "./MemberPurchases";
@@ -112,11 +112,7 @@ function MemberDetail({ member, bookings, notice, initialTab, onBack, onEdit, on
   const { packages } = useStore();
   const tabs = DETAIL_TABS;
   // 小班课 class packs with classes left; a group class is paid from one when the pass can't be used.
-  const groupPacks = member.cards.flatMap((card) => {
-    const product = packages.find((item) => item.id === card.packageId);
-    const left = (card.remainingSessions ?? 0) + (card.heldSessions ?? 0);
-    return isGroupPack(product) && !card.refunded && left > 0 && (!card.expireAt || card.expireAt >= localDate()) ? [{ card, product }] : [];
-  });
+  const groupPacks = openGroupPacks(member, packages, localDate());
   const filteredBookings = bookings.filter((item) => reservationStatus === "全部状态" || item.status === reservationStatus);
   const reservationPageSize = 3;
   const reservationPages = Math.max(1, Math.ceil(filteredBookings.length / reservationPageSize));

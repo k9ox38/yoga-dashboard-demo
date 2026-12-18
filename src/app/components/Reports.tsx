@@ -105,7 +105,7 @@ export function Reports() {
     const upcoming = upcomingSessions(liveSessions, templates, today);
 
     const active = recentlyActiveMembers(members, today);
-    const valid = membersWithValidCards(members, today);
+    const valid = membersWithValidCards(members, packages, today);
     const risk = atRiskMembers(members, packages, today);
     const lowPrivate = lowPrivateBalanceMembers(members);
     const expiring = expiringPassMembers(members, today);

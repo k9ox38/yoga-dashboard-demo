@@ -5,9 +5,9 @@ import { weeklyBookings } from "./data";
 import { useStore } from "../store-context";
 import { localDate } from "../lib/dates";
 import { difficultyLabel } from "../lib/difficulty";
-import { computeMonthlyStatus } from "../lib/cardStatus";
 import { buildMonthlyRevenue, currentMonthPaidRevenue } from "../lib/demoCommerce";
-import { AT_RISK_DAYS, atRiskMembers, recentlyActiveMembers } from "../lib/reportMetrics";
+import { AT_RISK_DAYS, atRiskMembers, holdsGroupCard, holdsPrivateCard, membersWithValidCards, recentlyActiveMembers } from "../lib/reportMetrics";
+import { openGroupPacks } from "../lib/memberCards";
 
 
 function StatCard({ label, value, delta, up = true, icon: Icon, accent, period = "较上周" }: { label: string; value: string; delta?: string; up?: boolean; icon: React.ComponentType<{ className?: string }>; accent: string; period?: string }) {
@@ -41,11 +41,7 @@ export function Dashboard() {
     .filter((session) => session.date === todayKey && session.isVisible)
     .sort((a, b) => a.start.localeCompare(b.start));
   const todayReservations = reservations.filter((reservation) => reservation.date === todayKey && reservation.status !== "已取消");
-  const statusOf = (member: typeof members[number]) => computeMonthlyStatus(member, todayKey);
-  const activeMembers = members.filter((member) => {
-    const status = statusOf(member);
-    return status === "有效" || status === "即将到期" || status === "待激活" || member.privateRemaining > 0;
-  });
+  const activeMembers = membersWithValidCards(members, packages, todayKey);
   const recentlyActive = recentlyActiveMembers(members, todayKey);
   const atRisk = atRiskMembers(members, packages, todayKey);
   const monthlyRevenue = buildMonthlyRevenue(orders);
@@ -57,6 +53,9 @@ export function Dashboard() {
       if (days >= 0 && days <= 14) items.push({ name: member.name, type: "月卡", category: "小班课", expires: member.expiry, days });
     }
     if (member.privateRemaining > 0 && member.privateRemaining <= 2) items.push({ name: member.name, type: "私教课时包", category: "私教", expires: "", days: 0, remaining: member.privateRemaining });
+    for (const pack of openGroupPacks(member, packages, todayKey)) {
+      if (pack.left <= 2) items.push({ name: member.name, type: pack.product.name, category: "小班课", expires: "", days: 0, remaining: pack.left });
+    }
     return items;
   });
   return (
@@ -72,9 +71,9 @@ export function Dashboard() {
           </div>
           <div className="mt-3 text-stone-900 text-2xl">{activeMembers.length}</div>
           <div className="mt-1.5 flex items-center gap-2 text-xs text-stone-400">
-            <span>小班课 <span className="text-stone-600">{members.filter((member) => { const s = statusOf(member); return s === "有效" || s === "即将到期" || s === "待激活"; }).length}</span></span>
+            <span>小班课 <span className="text-stone-600">{members.filter((member) => holdsGroupCard(member, packages, todayKey)).length}</span></span>
             <span className="text-stone-200">·</span>
-            <span>私教 <span className="text-stone-600">{members.filter((member) => member.privateRemaining > 0).length}</span></span>
+            <span>私教 <span className="text-stone-600">{members.filter(holdsPrivateCard).length}</span></span>
           </div>
         </div>
         <StatCard label={`近 ${AT_RISK_DAYS} 天到访会员`} value={String(recentlyActive.length)} icon={TrendingUp} accent="bg-lime-500" period={`共 ${members.length} 位 · ${atRisk.length} 人超 ${AT_RISK_DAYS} 天未到访`} />
@@ -211,17 +210,17 @@ export function Dashboard() {
                     </div>
                     <div className="space-y-1">
                       {g.items.map((m) => (
-                        <div key={m.name} className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-stone-50 transition-colors">
+                        <div key={`${m.name}-${m.type}`} className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-stone-50 transition-colors">
                           <div className="w-7 h-7 rounded-full bg-gradient-to-br from-stone-200 to-stone-300 text-stone-600 text-xs flex items-center justify-center shrink-0">
                             {m.name.slice(0, 1)}
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="text-sm text-stone-900">{m.name}</div>
                             <div className="text-xs text-stone-400">
-                              {m.category === "私教" ? `${m.type} · 剩余 ${m.remaining} 课时` : `${m.type} · 到期 ${m.expires}`}
+                              {m.remaining != null ? `${m.type} · 剩余 ${m.remaining} 课时` : `${m.type} · 到期 ${m.expires}`}
                             </div>
                           </div>
-                          {m.category === "私教" ? (
+                          {m.remaining != null ? (
                             <span className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${
                               m.remaining === 1 ? "bg-rose-50 text-rose-600"
                               : m.remaining === 2 ? "bg-amber-50 text-amber-700"

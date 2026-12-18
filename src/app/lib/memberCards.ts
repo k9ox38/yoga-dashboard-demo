@@ -200,6 +200,18 @@ export function groupPackFor(member: Member, packages: PackageProduct[], today: 
 }
 
 /**
+ * The member's 小班课 class packs that still hold classes (可用 or 预约冻结), leaving out refunded
+ * and expired ones. A frozen pack still counts: its classes are owed, just paused.
+ */
+export function openGroupPacks(member: Member, packages: PackageProduct[], today: string = localDate()): Array<{ card: MemberCard; product: PackageProduct; left: number }> {
+  return member.cards.flatMap((card) => {
+    const product = packages.find((item) => item.id === card.packageId);
+    const left = (card.remainingSessions ?? 0) + (card.heldSessions ?? 0);
+    return isGroupPack(product) && !card.refunded && left > 0 && (!card.expireAt || card.expireAt >= today) ? [{ card, product, left }] : [];
+  });
+}
+
+/**
  * The card a 扣次 booking takes its session from, and what one session is worth: the member's
  * private pack for a 私教 session, their 小班课 class pack for a group class.
  */

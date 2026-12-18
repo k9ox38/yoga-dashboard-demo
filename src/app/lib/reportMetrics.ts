@@ -1,6 +1,6 @@
 import { addDays, daysBetween, localDate, parseLocalDate } from "./dates";
 import { computeMonthlyStatus, isMonthlyBookable } from "./cardStatus";
-import { isGroupPack } from "./memberCards";
+import { groupPackFor, openGroupPacks } from "./memberCards";
 import type { ClassSession, ClassTemplate, Member, PackageProduct } from "../components/data";
 import type { DemoOrder, DemoReconRecord } from "./demoCommerce";
 
@@ -116,12 +116,18 @@ function hasUsablePrivate(member: Member): boolean {
   return member.privateRemaining > 0 && !member.privateFrozen && !member.privateRefunded;
 }
 
-/** Members with a still-usable card or pack (same rule as the dashboard's 活跃会员 card). */
-export function membersWithValidCards(members: Member[], today: string = localDate()): Member[] {
-  return members.filter((member) => {
-    const status = computeMonthlyStatus(member, today);
-    return status === "有效" || status === "即将到期" || status === "待激活" || member.privateRemaining > 0;
-  });
+/** Holds a 小班课 card: a pass that is running or waiting to be activated, or a class pack with classes left. */
+export function holdsGroupCard(member: Member, packages: PackageProduct[], today: string = localDate()): boolean {
+  const status = computeMonthlyStatus(member, today);
+  return status === "有效" || status === "即将到期" || status === "待激活" || openGroupPacks(member, packages, today).length > 0;
+}
+
+/** Holds private sessions that are free to book. */
+export const holdsPrivateCard = (member: Member): boolean => member.privateRemaining > 0;
+
+/** Members with a still-valid card or pack, 小班课 or 私教 (the dashboard's 活跃会员 and the reports' 持有效卡包). */
+export function membersWithValidCards(members: Member[], packages: PackageProduct[], today: string = localDate()): Member[] {
+  return members.filter((member) => holdsGroupCard(member, packages, today) || holdsPrivateCard(member));
 }
 
 /** At least one class within the last AT_RISK_DAYS days. */
@@ -144,10 +150,15 @@ export function atRiskMembers(members: Member[], packages: PackageProduct[], tod
       if (member.monthlyPackageId && monthlyStatus !== "暂无月卡") {
         cards.push({ label: `${productName(member.monthlyPackageId) ?? "月卡"} · ${monthlyStatus}`, kind: "group" });
       }
+      const packClasses = openGroupPacks(member, packages, today).reduce((sum, pack) => sum + pack.left, 0);
+      if (packClasses > 0) {
+        cards.push({ label: `课时包剩 ${packClasses} 节`, kind: "group" });
+      }
       if (member.privateRemaining > 0) {
         cards.push({ label: `私教剩 ${member.privateRemaining} 次`, kind: "private" });
       }
-      const status: RiskStatus = isMonthlyBookable(member, today) || hasUsablePrivate(member) ? "卡包有效" : "已过期";
+      const usable = isMonthlyBookable(member, today) || Boolean(groupPackFor(member, packages, today)) || hasUsablePrivate(member);
+      const status: RiskStatus = usable ? "卡包有效" : "已过期";
       return [{ id: member.id, name: member.name, phone: member.phone, lastClass: member.lastClass, daysSince, status, cards }];
     })
     .sort((a, b) => b.daysSince - a.daysSince);
@@ -231,12 +242,10 @@ export function prepaidByMember(members: Member[], packages: PackageProduct[], t
       // 小班课 class packs: classes not yet used (booked ones included) at the pack's price per class.
       let packSessions = 0;
       let packValue = 0;
-      for (const card of member.cards) {
-        const pack = product(card.packageId);
-        if (!isGroupPack(pack) || !pack.sessions || card.refunded || (card.expireAt && card.expireAt < today)) continue;
-        const unusedClasses = (card.remainingSessions ?? 0) + (card.heldSessions ?? 0);
-        packSessions += unusedClasses;
-        packValue += (pack.price / pack.sessions) * unusedClasses;
+      for (const { product: pack, left } of openGroupPacks(member, packages, today)) {
+        if (!pack.sessions) continue;
+        packSessions += left;
+        packValue += (pack.price / pack.sessions) * left;
       }
       if (!privateSessions && !passName && !packSessions) return [];
       return [{ id: member.id, name: member.name, privateSessions, privateValue, passName, passDaysLeft, passPending, passValue, packSessions, packValue, total: privateValue + passValue + packValue }];
