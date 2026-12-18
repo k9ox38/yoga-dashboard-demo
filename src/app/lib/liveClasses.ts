@@ -62,6 +62,13 @@ const hasStarted = (session: ClassSession, now: string) => `${session.date} ${se
 export const canMarkAbsent = (booking: Pick<Reservation, "date" | "time" | "status">, now: string) =>
   booking.status === "已确认" && `${booking.date} ${booking.time}` <= now.slice(0, 16);
 
+/**
+ * A booking can be checked in from its class's day (an early arrival before the start counts), and
+ * any time after it for a class that was missed in the system. A 缺席 can be changed to 补签到.
+ */
+export const canCheckIn = (booking: Pick<Reservation, "date" | "status">, now: string) =>
+  (booking.status === "已确认" || booking.status === "未到") && booking.date <= now.slice(0, 10);
+
 export function classesOn(day: string, now: string, { sessions, templates, reservations }: ClassesSource): DayClasses {
   const result: DayClasses = { group: [], laterGroup: 0, private: [], waitingPrivate: 0 };
   const privateByCoach = new Map<string, LivePrivate>();

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, instructors, packageProducts, reservations, type ClassSession, type Reservation } from "../../components/data";
 import { addDays, localDate } from "../dates";
-import { canMarkAbsent, classStatus, classesOn, holdsSeat } from "../liveClasses";
+import { canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat } from "../liveClasses";
 import { ALL_COACHES, coachRows, createSampleModel, type ReportFilter } from "../reportSamples";
 
 // Seed sessions and bookings are dated from the real today, so these tests are too.
@@ -57,6 +57,25 @@ describe("today's classes from 排课 and 预约管理", () => {
     expect(canMarkAbsent(r1, `${addDays(today, 1)} 06:00`)).toBe(true);
     expect(canMarkAbsent({ ...r1, status: "已签到" }, noon)).toBe(false);
     expect(canMarkAbsent({ ...r1, status: "未到" }, noon)).toBe(false);
+  });
+
+  it("a booking can be checked in from its class's day, early arrivals included, but not before", () => {
+    // r7 is 王蕾's 力量塑形 the day after tomorrow at 18:00.
+    const r7 = reservations.find((item) => item.id === "r7")!;
+    expect(r7).toMatchObject({ date: addDays(today, 2), time: "18:00", status: "已确认" });
+    expect(canCheckIn(r7, noon)).toBe(false);
+    expect(canCheckIn(r7, `${addDays(today, 1)} 23:59`)).toBe(false);
+    expect(canCheckIn(r7, `${addDays(today, 2)} 00:00`)).toBe(true);
+    expect(canCheckIn(r7, `${addDays(today, 2)} 17:45`)).toBe(true);
+    expect(canCheckIn(r7, `${addDays(today, 5)} 09:00`)).toBe(true);
+  });
+
+  it("a 缺席 can be changed to 补签到, but a checked-in or cancelled booking can't be checked in again", () => {
+    const r10 = reservations.find((item) => item.id === "r10")!;
+    expect(r10).toMatchObject({ date: today, status: "未到" });
+    expect(canCheckIn(r10, noon)).toBe(true);
+    expect(canCheckIn({ ...r10, status: "已签到" }, noon)).toBe(false);
+    expect(canCheckIn({ ...r10, status: "已取消" }, noon)).toBe(false);
   });
 
   it("only a cancelled booking gives its seat back", () => {

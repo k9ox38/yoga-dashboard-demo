@@ -12,7 +12,7 @@ import { DifficultyInput } from "./Difficulty";
 import { durationMinutes, formatDuration, shiftEnd } from "../lib/time";
 import { DEFAULT_DIFFICULTY, difficultyLabel } from "../lib/difficulty";
 import { localDateTime } from "../lib/dates";
-import { canMarkAbsent } from "../lib/liveClasses";
+import { canCheckIn, canMarkAbsent } from "../lib/liveClasses";
 
 function makeEmpty(): ClassSession {
   return {
@@ -237,6 +237,13 @@ const STATUS_ACTIONS: Record<string, { label: string; next: string }[]> = {
   "已签到": [{ label: "撤销签到", next: "已确认" }, { label: "取消", next: "已取消" }],
   "已取消": [{ label: "恢复预约", next: "已确认" }],
   "未到":   [{ label: "补签到", next: "已签到" }, { label: "取消", next: "已取消" }],
+};
+
+/** 签到 from the class's day; 标记缺席 once it has started. */
+const rosterActions = (booking: Pick<Reservation, "date" | "time" | "status">) => {
+  const now = localDateTime();
+  return (STATUS_ACTIONS[booking.status] ?? []).filter((action) =>
+    action.next === "已签到" ? canCheckIn(booking, now) : action.next === "未到" ? canMarkAbsent(booking, now) : true);
 };
 
 /* ─── Proxy Booking Modal ─── */
@@ -565,7 +572,7 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
                     <>
                       <div className="fixed inset-0 z-10" onClick={() => setOpenMenu(null)} />
                       <div className="absolute right-0 top-full mt-1 z-20 bg-white border border-stone-200 rounded-lg shadow-lg overflow-hidden min-w-[96px]">
-                        {(STATUS_ACTIONS[r.status] ?? []).filter((action) => action.next !== "未到" || canMarkAbsent(r, localDateTime())).map((action) => (
+                        {rosterActions(r).map((action) => (
                           <button
                             key={action.next}
                             onClick={() => changeStatus(r.id, action.next as Reservation["status"])}
@@ -574,8 +581,11 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
                             {action.label}
                           </button>
                         ))}
-                        {(STATUS_ACTIONS[r.status] ?? []).length === 0 && (
+                        {rosterActions(r).length === 0 && (
                           <div className="text-xs px-3 py-2 text-stone-400">无可用操作</div>
+                        )}
+                        {r.status === "已确认" && !canCheckIn(r, localDateTime()) && (
+                          <div className="border-t border-stone-100 text-[11px] px-3 py-2 text-stone-400 whitespace-nowrap">上课当天可签到</div>
                         )}
                       </div>
                     </>
