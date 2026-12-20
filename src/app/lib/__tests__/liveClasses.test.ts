@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, instructors, packageProducts, reservations, type ClassSession, type Reservation } from "../../components/data";
 import { addDays, localDate } from "../dates";
-import { canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat } from "../liveClasses";
+import { canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, sessionsToBook } from "../liveClasses";
 import { ALL_COACHES, coachRows, createSampleModel, type ReportFilter } from "../reportSamples";
 
 // Seed sessions and bookings are dated from the real today, so these tests are too.
@@ -81,6 +81,30 @@ describe("today's classes from 排课 and 预约管理", () => {
   it("only a cancelled booking gives its seat back", () => {
     expect((["已确认", "已签到", "未到"] as const).every(holdsSeat)).toBe(true);
     expect(holdsSeat("已取消")).toBe(false);
+  });
+});
+
+describe("classes a booking can be made for", () => {
+  const today = localDate();
+  const at = (time: string) => `${today} ${time}:00`;
+  const keys = (list: ClassSession[]) => list.map((session) => `${session.date} ${session.start}`);
+
+  it("leaves out classes that have started, and lists the rest soonest first", () => {
+    const morning = sessionsToBook(classSessions, at("08:00"));
+    expect(keys(morning)).toEqual([...keys(morning)].sort());
+    expect(morning.every((session) => `${session.date} ${session.start}` > `${today} 08:00`)).toBe(true);
+    // Today's 07:00 class has started by 08:00; its 09:30 class has not.
+    expect(morning.some((session) => session.date === today && session.start === "07:00")).toBe(false);
+    expect(morning.some((session) => session.date === today && session.start === "09:30")).toBe(true);
+    // A class starting this minute has started.
+    expect(sessionsToBook(classSessions, at("09:30")).some((session) => session.date === today && session.start === "09:30")).toBe(false);
+    // Late at night only later days are left.
+    expect(sessionsToBook(classSessions, at("23:59")).every((session) => session.date > today)).toBe(true);
+  });
+
+  it("leaves out classes hidden from members", () => {
+    const hidden = classSessions.map((session, index) => (index === 0 ? { ...session, isVisible: false } : session));
+    expect(sessionsToBook(hidden, `${addDays(today, -1)} 23:00:00`).some((session) => session.id === classSessions[0].id)).toBe(false);
   });
 });
 
