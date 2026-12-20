@@ -28,6 +28,7 @@ import { sessionsToBook } from "../lib/liveClasses";
 import { MemberCardDrawer, type MemberPackagePreset } from "./MemberCardDrawer";
 import { SelectMenu } from "./SelectMenu";
 import { MemberPurchases } from "./MemberPurchases";
+import { MemberBenefitLog, MemberOperationLog } from "./MemberLogs";
 
 type MemberRecord = Member;
 type ReservationRow = {
@@ -170,12 +171,12 @@ function MemberDetail({ member, bookings, notice, initialTab, onBack, onEdit, on
                 </Fragment>)}</tbody>
               </table></div>
               <div className="flex items-center justify-between px-5 py-4 text-sm text-slate-500"><span>共 {filteredBookings.length} 条记录</span><div className="flex gap-2"><Button size="icon" variant="outline" className="size-8" disabled={currentReservationPage === 1} onClick={() => setReservationPage(currentReservationPage - 1)}><ChevronLeft /></Button>{Array.from({ length: reservationPages }, (_, index) => index + 1).map((number) => <Button key={number} size="icon" variant={number === currentReservationPage ? "default" : "outline"} className={`size-8 ${number === currentReservationPage ? "bg-emerald-600 text-white" : ""}`} onClick={() => setReservationPage(number)}>{number}</Button>)}<Button size="icon" variant="outline" className="size-8" disabled={currentReservationPage === reservationPages} onClick={() => setReservationPage(currentReservationPage + 1)}><ChevronRight /></Button></div></div>
-            </> : activeTab === "购卡记录" ? <MemberPurchases member={member} onCard={() => onCard()} /> : <div className="py-16 text-center text-sm text-slate-500">{activeTab}暂无更多记录</div>}
+            </> : activeTab === "购卡记录" ? <MemberPurchases member={member} onCard={() => onCard()} /> : activeTab === "权益流水" ? <MemberBenefitLog member={member} /> : <MemberOperationLog member={member} />}
           </section>
         </div>
         <div className="space-y-4">
           <section className={`${cardClass} p-5`}><div className="flex items-center justify-between border-b border-slate-100 pb-4"><div className="text-lg font-semibold text-slate-900">基本资料</div><Button variant="ghost" className="h-auto px-0" onClick={onEdit}><Pencil />编辑</Button></div><dl className="mt-4 grid grid-cols-[6rem_1fr] gap-y-4 text-sm"><dt className="text-slate-500">姓名</dt><dd>{member.name}</dd><dt className="text-slate-500">手机号</dt><dd>{member.phone}</dd><dt className="text-slate-500">微信关联</dt><dd className={member.wechat ? "text-emerald-700" : ""}>{member.wechat ? "已验证绑定" : "未绑定"}</dd><dt className="text-slate-500">登记日期</dt><dd>{member.joinedAt}</dd><dt className="text-slate-500">登记方式</dt><dd>后台录入</dd></dl><div className="mt-5 border-t border-slate-100 pt-4"><div className="text-sm text-slate-500">备注</div><div className={`mt-2 text-sm ${member.notes ? "text-slate-800" : "text-slate-400"}`}>{member.notes || "暂无备注"}</div></div></section>
-          <section className={`${cardClass} p-5`}><div className="border-b border-slate-100 pb-4 text-lg font-semibold text-slate-900">最近操作</div>{member.activities.length ? <div className="relative mt-5 space-y-7 pl-7 before:absolute before:bottom-2 before:left-2 before:top-2 before:w-px before:bg-slate-200">{member.activities.slice(0, 8).map((activity, index) => <div className="relative" key={activity.id}><span className={`absolute -left-[1.7rem] top-1 size-2.5 rounded-full ring-4 ring-white ${index === 0 ? "bg-emerald-600" : "bg-slate-400"}`} /><div className="text-sm text-slate-500">{activity.time}</div><div className="mt-2 text-sm font-medium text-slate-900">{activity.description}</div><div className="mt-1 text-xs text-slate-500">{activity.actor}</div></div>)}</div> : <div className="py-10 text-center text-sm text-slate-400">暂无操作记录</div>}</section>
+          <section className={`${cardClass} p-5`}><div className="border-b border-slate-100 pb-4 text-lg font-semibold text-slate-900">最近操作</div>{member.activities.length ? <div className="relative mt-5 space-y-7 pl-7 before:absolute before:bottom-2 before:left-2 before:top-2 before:w-px before:bg-slate-200">{member.activities.slice(0, 8).map((activity, index) => <div className="relative" key={activity.id}><span className={`absolute -left-[1.7rem] top-1 size-2.5 rounded-full ring-4 ring-white ${index === 0 ? "bg-emerald-600" : "bg-slate-400"}`} /><div className="text-sm tabular-nums text-slate-500">{activity.time.slice(0, 16)}</div><div className="mt-2 text-sm font-medium text-slate-900">{activity.description}</div><div className="mt-1 text-xs text-slate-500">{activity.actor}</div></div>)}</div> : <div className="py-10 text-center text-sm text-slate-400">暂无操作记录</div>}</section>
         </div>
       </div>
     </div>
@@ -299,7 +300,7 @@ export function Members() {
     const phone = String(form.get("phone") ?? "").trim();
     if (!name || !phone) return;
     const nextNumber = Math.max(...members.map((member) => Number(member.id.slice(1)))) + 1;
-    storeAddMember({ id: `M${String(nextNumber).padStart(6, "0")}`, name, phone, wechat: false, monthlyStatus: "暂无月卡", privateRemaining: 0, frozen: 0, joinedAt: formatLocalDate(new Date()), notes: "", activities: [], monthlyFrozen: false, monthlyRefunded: false, privateFrozen: false, privateRefunded: false, cardActivities: [], cards: [] });
+    storeAddMember({ id: `M${String(nextNumber).padStart(6, "0")}`, name, phone, wechat: false, monthlyStatus: "暂无月卡", privateRemaining: 0, frozen: 0, joinedAt: formatLocalDate(new Date()), notes: "", activities: [], monthlyFrozen: false, monthlyRefunded: false, privateFrozen: false, privateRefunded: false, benefitLog: [], cards: [] });
     setDrawer(null);
     setNotice(`已成功新增会员 ${name}。`);
   };

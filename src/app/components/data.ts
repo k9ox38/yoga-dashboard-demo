@@ -28,6 +28,26 @@ export type CardActivity = {
   actor: string;
 };
 
+export type BenefitKind = "pass" | "group" | "private";
+
+/** One line of a member's 权益流水: what an action did to one of their cards. */
+export type BenefitEntry = {
+  id: string;
+  time: string;
+  kind: BenefitKind;
+  /** The card's product name, such as 月卡. */
+  card: string;
+  /** What moved, such as +10 次, 冻结 1 次 or 激活. */
+  change: string;
+  direction: "in" | "out" | "none";
+  /** What the card held afterwards; left out where the demo's records don't say. */
+  balance?: string;
+  reason: string;
+  actor: string;
+  /** A 期初余额 line: what the card held when the demo's records start. */
+  opening?: boolean;
+};
+
 export type MemberCard = {
   id: string;
   packageId: string;
@@ -118,7 +138,8 @@ export type Member = {
   privateActivatedAt?: string;
   privateFrozen: boolean;
   privateRefunded: boolean;
-  cardActivities: CardActivity[];
+  /** 权益流水, newest first. */
+  benefitLog: BenefitEntry[];
   cards: MemberCard[];
 };
 
@@ -202,7 +223,7 @@ export const packageProducts: PackageProduct[] = [
 type MemberSeed = Omit<Member,
   "notes" | "activities" | "monthlyPackageId" | "monthlyPurchasedAt" | "monthlyActivatedAt" |
   "monthlyFrozen" | "monthlyRefunded" | "privatePackageId" | "privatePurchasedAt" |
-  "privateActivatedAt" | "privateFrozen" | "privateRefunded" | "cardActivities" | "cards" | "expiry" | "lastClass"
+  "privateActivatedAt" | "privateFrozen" | "privateRefunded" | "benefitLog" | "cards" | "expiry" | "lastClass"
 > & {
   /** Days from today (negative = past), so seeds never drift as the calendar moves. */
   expiryDays?: number;
@@ -257,10 +278,7 @@ export const members: Member[] = memberSeeds.map((seed) => {
     expiry,
     lastClass,
     notes: seed.id === "M000128" ? "偏好晚间课程" : "",
-    activities: seed.id === "M000128" ? [
-      { id: "a1", time: "2026-10-28 14:20", description: "预约私教，冻结 1 次", actor: "学员自行操作" },
-      { id: "a2", time: "2026-10-10 19:05", description: "首次签到，月卡激活", actor: "管理员" },
-    ] : [],
+    activities: [],
     monthlyPackageId,
     monthlyPurchasedAt,
     monthlyActivatedAt,
@@ -271,7 +289,7 @@ export const members: Member[] = memberSeeds.map((seed) => {
     privateActivatedAt: hasPrivatePack ? seed.joinedAt : undefined,
     privateFrozen: false,
     privateRefunded: false,
-    cardActivities: [],
+    benefitLog: [],
     cards: [
       ...(hasPassIntent ? [{
         id: `${seed.id}-pass`,

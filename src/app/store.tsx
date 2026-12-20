@@ -23,6 +23,7 @@ import { computeMonthlyStatus } from "./lib/cardStatus";
 import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoReconRecord, type PayChannel } from "./lib/demoCommerce";
 import { applyBookingStatus, bookingActivity, bookingEligibility, cardForOrder, chargeForBooking, grantCard, lastClassDate, memberActivity, passActivationText, refundCard, withOrderCards, withPassActivation, type BookingEligibility } from "./lib/memberCards";
 import { holdsSeat } from "./lib/liveClasses";
+import { classWithTime, orderActivity, profileActivity, withBenefitLog, withPassUse, withSeedHistory } from "./lib/memberLedger";
 
 /** Each member's 最近上课 before any booking in this session was checked in. */
 const seedLastClass = new Map(seedMembers.map((member) => [member.id, member.lastClass]));
@@ -100,7 +101,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [templates, setTemplates] = useState<ClassTemplate[]>(seedT);
   const [sessions, setSessions] = useState<ClassSession[]>(seedS);
   const [instructors, setInstructors] = useState<Instructor[]>(seedI);
-  const [members, setMembers] = useState<Member[]>(() => withOrderCards(seedMembers, demoOrders, seedPackages, localDate()));
+  const [members, setMembers] = useState<Member[]>(() => withSeedHistory(withOrderCards(seedMembers, demoOrders, seedPackages, localDate()), demoOrders, seedReservations, seedPackages));
   const [packages, setPackages] = useState<PackageProduct[]>(seedPackages);
   const [reservations, setReservations] = useState<Reservation[]>(seedReservations);
   const [orders, setOrders] = useState<DemoOrder[]>(demoOrders);
@@ -125,8 +126,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const product = packages.find((item) => item.id === order.packageId) ?? packages.find((item) => item.code === order.packageCode);
     if (!product) return;
     setMembers((prev) => prev.map((member) => member.id === order.memberId && !member.cards.some((card) => card.orderId === order.id)
-      ? grantCard(member, product, { today: localDate(), actor: ORDER_ACTOR, order })
+      ? withBenefitLog(member, grantCard(member, product, { today: localDate(), actor: ORDER_ACTOR, order }), packages)
       : member));
+  };
+
+  /** Logs an order step that gives the member no card, such as 创建订单 or 关闭订单. */
+  const logOrder = (order: DemoOrder) => {
+    const description = orderActivity(order);
+    if (description) setMembers((prev) => prev.map((member) => member.id === order.memberId ? { ...member, activities: [createActivity({ description, actor: ORDER_ACTOR }), ...member.activities] } : member));
   };
 
   const value: Store = {
@@ -141,8 +148,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     addOrder: (order) => {
       setOrders((prev) => [order, ...prev]);
       if (order.status === "已支付") grantOrderCard(order);
+      else logOrder(order);
     },
-    updateOrder: (id, changes) => setOrders((prev) => prev.map((order) => order.id === id ? { ...order, ...changes } : order)),
+    updateOrder: (id, changes) => {
+      setOrders((prev) => prev.map((order) => order.id === id ? { ...order, ...changes } : order));
+      const order = orders.find((item) => item.id === id);
+      if (order && changes.status && changes.status !== order.status) logOrder({ ...order, ...changes });
+    },
     payOrder: (id) => {
       const order = orders.find((item) => item.id === id);
       if (!order || order.status !== "待支付") return;
@@ -157,7 +169,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setMembers((prev) => prev.map((member) => {
         if (member.id !== order.memberId) return member;
         const card = cardForOrder(member, order);
-        return card ? refundCard(member, card.id, packages, { today: localDate(), actor: ORDER_ACTOR, order, amount: order.refundAmount ?? order.actualAmount }) : member;
+        return card ? withBenefitLog(member, refundCard(member, card.id, packages, { today: localDate(), actor: ORDER_ACTOR, order, amount: order.refundAmount ?? order.actualAmount }), packages) : member;
       }));
     },
     updateReconRecords: (update) => setReconRecords(update),
@@ -205,9 +217,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         status: instructor.status === "启用" ? "禁用" : "启用",
         activities: [createInstructorActivity(instructor.status === "启用" ? "停用教练" : "启用教练"), ...instructor.activities],
       } : instructor)),
-    addMember: (member) => setMembers((prev) => [member, ...prev]),
+    addMember: (member) => setMembers((prev) => [{ ...member, activities: [createActivity({ description: "登记会员资料", actor: "管理员" }), ...member.activities] }, ...prev]),
     updateMember: (id, changes) =>
-      setMembers((prev) => prev.map((member) => member.id === id ? { ...member, ...changes } : member)),
+      setMembers((prev) => prev.map((member) => {
+        if (member.id !== id) return member;
+        const description = profileActivity(member, changes);
+        const next = { ...member, ...changes };
+        return description ? { ...next, activities: [createActivity({ description, actor: "管理员" }), ...next.activities] } : next;
+      })),
     addMemberActivity: (id, activity) =>
       setMembers((prev) => prev.map((member) => member.id === id ? { ...member, activities: [createActivity(activity), ...member.activities] } : member)),
     addPackage: (product) => {
@@ -251,7 +268,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         remark: `会员页办理购卡 · ${payment}`,
       };
       setOrders((prev) => [order, ...prev]);
-      setMembers((prev) => prev.map((member) => member.id === memberId ? grantCard(member, product, { today, actor: `管理员 · ${payment}`, order }) : member));
+      setMembers((prev) => prev.map((member) => member.id === memberId ? withBenefitLog(member, grantCard(member, product, { today, actor: `管理员 · ${payment}`, order }), packages) : member));
     },
     extendCard: (memberId, cardId, days) =>
       setMembers((prev) => prev.map((member) => {
@@ -267,7 +284,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           expiry: product?.type === "pass" && member.monthlyPackageId === product.id ? expireAt : member.expiry,
           activities: [createActivity({ description: `卡包延期 ${days} 天：${product?.name ?? "套餐"}`, actor: "管理员" }), ...member.activities],
         };
-        return { ...next, monthlyStatus: computeMonthlyStatus(next) };
+        return withBenefitLog(member, { ...next, monthlyStatus: computeMonthlyStatus(next) }, packages);
       })),
     toggleCardFreeze: (memberId, cardId) =>
       setMembers((prev) => prev.map((member) => {
@@ -276,13 +293,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (!card) return member;
         const product = packages.find((item) => item.id === card.packageId);
         const frozen = !card.frozen;
-        return {
+        return withBenefitLog(member, {
           ...member,
           cards: member.cards.map((item) => item.id === cardId ? { ...item, frozen, activities: [{ id: crypto.randomUUID(), cardKind: product?.type === "pass" ? "monthly" : "private" as CardKind, time: new Date().toLocaleString("zh-CN", { hour12: false }), description: frozen ? "冻结卡包" : "解冻卡包", actor: "管理员" }, ...item.activities] } : item),
           monthlyFrozen: product?.type === "pass" && member.monthlyPackageId === product.id ? frozen : member.monthlyFrozen,
           privateFrozen: product?.scope === "private" && member.privatePackageId === product.id ? frozen : member.privateFrozen,
           activities: [createActivity({ description: `${frozen ? "冻结" : "解冻"}卡包：${product?.name ?? "套餐"}`, actor: "管理员" }), ...member.activities],
-        };
+        }, packages);
       })),
     adjustCardSessions: (memberId, cardId, delta, reason) =>
       setMembers((prev) => prev.map((member) => {
@@ -293,12 +310,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const before = card.remainingSessions ?? 0;
         const remainingSessions = Math.max(0, before + delta);
         const actualDelta = remainingSessions - before;
-        return {
+        return withBenefitLog(member, {
           ...member,
           cards: member.cards.map((item) => item.id === cardId ? { ...item, remainingSessions, activities: [{ id: crypto.randomUUID(), cardKind: "private", time: new Date().toLocaleString("zh-CN", { hour12: false }), description: `调整次数 ${actualDelta >= 0 ? "+" : ""}${actualDelta}：${reason}`, actor: "管理员" }, ...item.activities] } : item),
           privateRemaining: product?.scope === "private" && member.privatePackageId === product.id ? Math.max(0, member.privateRemaining + actualDelta) : member.privateRemaining,
           activities: [createActivity({ description: `调整卡包次数 ${actualDelta >= 0 ? "+" : ""}${actualDelta}：${reason}`, actor: "管理员" }), ...member.activities],
-        };
+        }, packages);
       })),
     addReservation: (reservation) => {
       // A 扣次 booking holds a session until 签到: from the private pack for a 私教 session, from a
@@ -309,10 +326,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const booking = charge ? { ...reservation, cardId: charge.cardId, chargeValue: charge.value } : reservation;
       setReservations((prev) => [booking, ...prev]);
       if (holdsSeat(booking.status)) changeBooked(booking.sessionId, 1);
-      setMembers((prev) => prev.map((item) => item.id === booking.memberId ? {
+      setMembers((prev) => prev.map((item) => item.id === booking.memberId ? withBenefitLog(item, {
         ...applyBookingStatus(item, booking, null, booking.status, packages),
-        activities: [createActivity({ description: `代约课程：${booking.className}`, actor: "管理员" }), ...item.activities],
-      } : item));
+        activities: [createActivity({ description: `代约课程：${classWithTime(booking)}`, actor: "管理员" }), ...item.activities],
+      }, packages) : item));
     },
     updateReservationStatus: (id, status) => {
       const target = reservations.find((reservation) => reservation.id === id);
@@ -326,14 +343,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           lastClass: lastClassDate(seedLastClass.get(member.id), next, member.id),
         }, next, packages);
         const pass = passActivationText(member, moved);
-        return {
+        const step = { description: bookingActivity(classWithTime(target), target.status, status, target.chargeValue), actor: "管理员" };
+        const note = { reason: step.description, actor: step.actor };
+        const logged = withBenefitLog(member, {
           ...moved,
-          activities: [
-            ...(pass ? [createActivity({ description: pass, actor: "系统" })] : []),
-            createActivity({ description: bookingActivity(target.className, target.status, status, target.chargeValue), actor: "管理员" }),
-            ...member.activities,
-          ],
-        };
+          activities: [...(pass ? [createActivity({ description: pass, actor: "系统" })] : []), createActivity(step), ...member.activities],
+        }, packages, note);
+        const usesPass = target.benefit === "月卡权益" && (status === "已签到") !== (target.status === "已签到");
+        return usesPass ? withPassUse(logged, packages, status !== "已签到", note) : logged;
       }));
       setReservations((prev) => prev.map((reservation) => reservation.id === id ? { ...reservation, status } : reservation));
       const seat = Number(holdsSeat(status)) - Number(holdsSeat(target.status));

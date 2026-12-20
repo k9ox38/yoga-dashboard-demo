@@ -1,4 +1,4 @@
-import { addDays, daysBetween, localDate } from "./dates";
+import { addDays, daysBetween, localDate, localDateTime } from "./dates";
 import { computeMonthlyStatus, isMonthlyBookable } from "./cardStatus";
 import { holdsSeat } from "./liveClasses";
 import type { CardKind, ClassFormat, Member, MemberActivity, MemberCard, PackageProduct, Reservation } from "../components/data";
@@ -12,7 +12,7 @@ import type { DemoOrder } from "./demoCommerce";
 
 type OrderRef = Pick<DemoOrder, "id" | "orderNo">;
 
-const stamp = () => new Date().toLocaleString("zh-CN", { hour12: false });
+const stamp = () => localDateTime();
 
 export function memberActivity(description: string, actor: string): MemberActivity {
   return { id: crypto.randomUUID(), time: stamp(), description, actor };
@@ -129,7 +129,7 @@ export function refundCard(
 }
 
 /** The member's current pass: their newest unrefunded one, which the member's 月卡 fields describe. */
-function currentPassCard(cards: MemberCard[], packages: PackageProduct[]): MemberCard | undefined {
+export function currentPassCard(cards: MemberCard[], packages: PackageProduct[]): MemberCard | undefined {
   return cards
     .filter((item) => packages.find((product) => product.id === item.packageId)?.type === "pass" && !item.refunded)
     .sort((a, b) => b.purchasedAt.localeCompare(a.purchasedAt) || (b.expireAt ?? "").localeCompare(a.expireAt ?? ""))[0];
