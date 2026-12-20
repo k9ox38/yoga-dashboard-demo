@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { classSessions, classTemplates, members, packageProducts } from "../../components/data";
+import { classSessions, classTemplates, members, packageProducts, reservations, type Reservation } from "../../components/data";
 import { buildSeedNotices, displayState } from "../../components/Notifications";
 import { isMonthlyBookable } from "../cardStatus";
 import { addDays, localDate } from "../dates";
 import { demoOrders, demoReconRecords } from "../demoCommerce";
-import { refundCard, withOrderCards } from "../memberCards";
+import { refundCard, withOrderCards, withPassActivation } from "../memberCards";
 import {
   AT_RISK_DAYS,
   atRiskMembers,
+  awaitingFirstClass,
   dataUpdatedStamp,
   holdsGroupCard,
   holdsPrivateCard,
@@ -144,5 +145,50 @@ describe("小班课 class packs count as valid cards", () => {
     expect(left).toBeGreaterThan(0);
     expect(qianYa.cards).toContainEqual({ label: `课时包剩 ${left} 节`, kind: "group" });
     expect(qianYa.status).toBe("卡包有效");
+  });
+});
+
+describe("已购卡未上课: passes bought but waiting for the first class", () => {
+  const today = localDate();
+  const seeded = withOrderCards(members, demoOrders, packageProducts, today);
+  const list = (people = seeded, bookings: Reservation[] = reservations) => awaitingFirstClass(people, packageProducts, bookings, today);
+  const booking = (memberId: string, status: Reservation["status"], date = addDays(today, 1)): Reservation => ({
+    id: `b-${memberId}`, member: "", memberId, sessionId: "s4", className: "进阶强化", date, time: "06:30", status, benefit: "月卡权益", bookedAt: `${today} 09:00`,
+  });
+
+  it("lists every member whose pass waits, dated by the order that bought it, longest wait first", () => {
+    const rows = list();
+    expect(rows.map((row) => row.id).sort()).toEqual(seeded.filter((m) => m.monthlyStatus === "待激活").map((m) => m.id).sort());
+    for (const row of rows) {
+      const order = demoOrders.find((item) => item.memberId === row.id && ["p4", "p5"].includes(item.packageId) && item.status === "已支付")!;
+      expect(row.purchasedAt, row.name).toBe(order.paidAt!.slice(0, 10));
+      expect(row.daysWaiting).toBeGreaterThanOrEqual(1);
+      expect(row.daysWaiting).toBeLessThanOrEqual(30);
+      expect(row).toMatchObject({ passName: "月卡", price: 680 });
+      expect(row.firstClass).toBeUndefined();
+    }
+    expect(rows.map((row) => row.daysWaiting)).toEqual([...rows.map((row) => row.daysWaiting)].sort((a, b) => b - a));
+  });
+
+  it("shows a booked first class, and drops the member once 签到 starts the pass", () => {
+    const first = list()[0];
+    const booked = list(seeded, [...reservations, booking(first.id, "已确认")]).find((row) => row.id === first.id);
+    expect(booked?.firstClass).toEqual({ date: addDays(today, 1), time: "06:30", className: "进阶强化" });
+    for (const status of ["已取消", "未到"] as const) {
+      expect(list(seeded, [...reservations, booking(first.id, status)]).find((row) => row.id === first.id)?.firstClass).toBeUndefined();
+    }
+    const attended = [...reservations, booking(first.id, "已签到", today)];
+    const started = seeded.map((m) => m.id === first.id ? withPassActivation(m, attended, packageProducts, today) : m);
+    expect(list(started, attended).some((row) => row.id === first.id)).toBe(false);
+  });
+
+  it("leaves out a frozen or refunded pass", () => {
+    const first = list()[0];
+    const member = seeded.find((m) => m.id === first.id)!;
+    const frozen = seeded.map((m) => m.id === first.id ? { ...m, monthlyFrozen: true } : m);
+    const refunded = seeded.map((m) => m.id === first.id ? refundCard(m, `${m.id}-pass`, packageProducts, { today, actor: "测试" }) : m);
+    expect(member.monthlyStatus).toBe("待激活");
+    expect(list(frozen).some((row) => row.id === first.id)).toBe(false);
+    expect(list(refunded).some((row) => row.id === first.id)).toBe(false);
   });
 });

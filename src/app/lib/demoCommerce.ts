@@ -292,6 +292,19 @@ function routineOrders(specials: DemoOrder[], today: Date): DemoOrder[] {
     // Hand-written orders count too, an unpaid one included: that member is already buying this pass.
     specials.filter((special) => special.packageId === product.id && (SOLD_STATUSES.includes(special.status) || special.status === "待支付")).forEach((special) => record(findMember(special.memberId)));
     const productSales = ledgerSales.filter((sale) => sale.packageId === product.id).sort((a, b) => a.day.localeCompare(b.day));
+    // A pass bought but not yet activated takes one of this pass's sales from the last month first,
+    // picked at random so the dates spread, so every such pass has the order that bought it.
+    for (const member of members.filter((item) => item.monthlyPackageId === product.id && !item.monthlyActivatedAt && !item.monthlyRefunded)) {
+      if (bought.get(member.id)) continue; // a hand-written order already covers it
+      const recent = productSales.filter((sale) => sale.day >= addDays(todayKey, -RENEWAL_LEAD_DAYS));
+      if (!recent.length) break;
+      const sale = recent[Math.floor(stableRandom(`${member.id}|${product.id}|pending`) * recent.length)];
+      productSales.splice(productSales.indexOf(sale), 1);
+      const term = terms.findIndex((item) => item.memberId === member.id);
+      if (term >= 0) terms.splice(term, 1);
+      buyerOf.set(sale.key, member);
+      record(member);
+    }
     const unmatched: typeof productSales = [];
     for (const sale of productSales) {
       const term = claimTerm(terms, sale.day);

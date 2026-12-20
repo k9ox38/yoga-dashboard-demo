@@ -1,7 +1,7 @@
 import { addDays, daysBetween, localDate, parseLocalDate } from "./dates";
 import { computeMonthlyStatus, isMonthlyBookable } from "./cardStatus";
 import { groupPackFor, openGroupPacks } from "./memberCards";
-import type { ClassSession, ClassTemplate, Member, PackageProduct } from "../components/data";
+import type { ClassSession, ClassTemplate, Member, PackageProduct, Reservation } from "../components/data";
 import type { DemoOrder, DemoReconRecord } from "./demoCommerce";
 
 /* ─── Report periods ─────────────────────────────── */
@@ -162,6 +162,46 @@ export function atRiskMembers(members: Member[], packages: PackageProduct[], tod
       return [{ id: member.id, name: member.name, phone: member.phone, lastClass: member.lastClass, daysSince, status, cards }];
     })
     .sort((a, b) => b.daysSince - a.daysSince);
+}
+
+export type AwaitingMember = {
+  id: string;
+  name: string;
+  phone: string;
+  passName: string;
+  /** What the pass cost: held in 预收余额 until it starts. */
+  price: number;
+  purchasedAt: string;
+  daysWaiting: number;
+  /** The first class they have booked with the pass and not yet attended, if any. */
+  firstClass?: Pick<Reservation, "date" | "time" | "className">;
+};
+
+/**
+ * Members who bought a pass that is still waiting for their first class (待激活), longest wait
+ * first. A frozen or refunded pass is left out: there is nothing to follow up.
+ */
+export function awaitingFirstClass(members: Member[], packages: PackageProduct[], reservations: Reservation[], today: string = localDate()): AwaitingMember[] {
+  return members
+    .flatMap((member): AwaitingMember[] => {
+      if (member.monthlyFrozen || computeMonthlyStatus(member, today) !== "待激活") return [];
+      const pass = packages.find((item) => item.id === member.monthlyPackageId);
+      const purchasedAt = member.monthlyPurchasedAt ?? today;
+      const firstClass = reservations
+        .filter((booking) => booking.memberId === member.id && booking.benefit === "月卡权益" && booking.status === "已确认" && booking.date >= today)
+        .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))[0];
+      return [{
+        id: member.id,
+        name: member.name,
+        phone: member.phone,
+        passName: pass?.name ?? "月卡",
+        price: pass?.price ?? 0,
+        purchasedAt,
+        daysWaiting: Math.max(0, daysBetween(purchasedAt, today)),
+        ...(firstClass ? { firstClass: { date: firstClass.date, time: firstClass.time, className: firstClass.className } } : {}),
+      }];
+    })
+    .sort((a, b) => b.daysWaiting - a.daysWaiting || a.name.localeCompare(b.name, "zh"));
 }
 
 export function lowPrivateBalanceMembers(members: Member[], max = 2): Member[] {

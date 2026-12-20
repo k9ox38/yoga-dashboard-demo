@@ -10,10 +10,10 @@ import { useStore } from "../store-context";
 import { localDate, localDateTime, recentMonthKeys } from "../lib/dates";
 import { downloadCsv } from "../lib/csv";
 import {
-  AT_RISK_DAYS, PERIOD_PRESETS, atRiskMembers, dataUpdatedStamp, expiringPassMembers,
+  AT_RISK_DAYS, PERIOD_PRESETS, atRiskMembers, awaitingFirstClass, dataUpdatedStamp, expiringPassMembers,
   lowPrivateBalanceMembers, lowestUpcomingFill, membersWithValidCards, pendingRecon, periodRange,
   prepaidBalance, prepaidByMember, rangeText, recentlyActiveMembers, upcomingSessions,
-  type PeriodPreset, type RiskMember, type RiskStatus,
+  type AwaitingMember, type PeriodPreset, type RiskMember, type RiskStatus,
 } from "../lib/reportMetrics";
 import { COMPARE_MODES, monthRanges, reportWindow, weekRanges, type CompareMode } from "../lib/reportPeriods";
 import { recognitionOn } from "../lib/recognition";
@@ -61,6 +61,7 @@ export function Reports() {
   const [coach, setCoach] = useState<string>(ALL_COACHES);
   const [subscribed, setSubscribed] = useState(false);
   const [reminded, setReminded] = useState<Record<string, boolean>>({});
+  const [firstReminded, setFirstReminded] = useState<Record<string, boolean>>({});
 
   const now = new Date();
   const today = localDate(now);
@@ -109,6 +110,7 @@ export function Reports() {
     const risk = atRiskMembers(members, packages, today);
     const lowPrivate = lowPrivateBalanceMembers(members);
     const expiring = expiringPassMembers(members, today);
+    const awaiting = awaitingFirstClass(members, packages, reservations, today);
     const prepaid = prepaidBalance(members, packages, today);
     const privatePrice = packages.find((item) => item.scope === "private" && item.type === "class_pack")?.price ?? 0;
     const fromOrders = (f: PeriodFigures) => f.salesSource === "orders";
@@ -131,7 +133,7 @@ export function Reports() {
       renewKpi,
     ];
     return {
-      figures: series.now, months, weeks, slots: series.now.slots, active, valid, risk, lowPrivate, expiring, prepaid, privatePrice,
+      figures: series.now, months, weeks, slots: series.now.slots, active, valid, risk, awaiting, lowPrivate, expiring, prepaid, privatePrice,
       overviewKpis, memberKpis, courses, type: filter.type,
       fillAlert: lowestUpcomingFill(sessions, templates, today), recon: pendingRecon(reconRecords),
       coursesReport: buildCoursesReport({
@@ -165,6 +167,17 @@ export function Reports() {
     setReminded((prev) => ({ ...prev, [member.id]: true }));
   };
 
+  const remindFirstClass = (member: AwaitingMember) => {
+    const first = member.firstClass;
+    addMemberActivity(member.id, {
+      description: first
+        ? `发送首课提醒（${first.date.slice(5)} ${first.time} ${first.className}）`
+        : `发送首课邀约（已购${member.passName} ${member.daysWaiting} 天未上课）`,
+      actor: "管理员 · 数据报表",
+    });
+    setFirstReminded((prev) => ({ ...prev, [member.id]: true }));
+  };
+
   const clearFilters = () => { setCourseType("全部"); setCoach(ALL_COACHES); };
 
   const exportReport = () => {
@@ -173,6 +186,11 @@ export function Reports() {
       ["会员", "手机号", "卡包", "最近到访", "未到访天数", "卡包状态"],
       ...data.risk.map((member) => [member.name, member.phone, member.cards.map((card) => card.label).join(" / ") || "暂无有效卡包", member.lastClass, member.daysSince, member.status]),
     ];
+    const awaitingRows = [
+      ["已购卡未上课（首次签到后起算）"],
+      ["会员", "手机号", "卡包", "购卡日期", "已等天数", "首课预约"],
+      ...data.awaiting.map((member) => [member.name, member.phone, member.passName, member.purchasedAt, member.daysWaiting, member.firstClass ? `${member.firstClass.date} ${member.firstClass.time} ${member.firstClass.className}` : "未预约"]),
+    ];
     const renewalRows = [
       ["续卡分析（示例）"],
       ["卡包", "到期 / 用完", "已续购", "续卡率"],
@@ -180,7 +198,7 @@ export function Reports() {
     ];
     const byTab: Record<TabId, { kpis: Kpi[]; rows: Array<Array<string | number>> }> = {
       overview: { kpis: data.overviewKpis, rows: riskRows },
-      members: { kpis: data.memberKpis, rows: [...renewalRows, [], ...riskRows] },
+      members: { kpis: data.memberKpis, rows: [...renewalRows, [], ...riskRows, [], ...awaitingRows] },
       courses: { kpis: data.coursesReport.kpis, rows: data.coursesReport.csv },
       revenue: { kpis: data.revenueReport.kpis, rows: data.revenueReport.csv },
       coaches: { kpis: data.coachesReport.kpis, rows: data.coachesReport.csv },
@@ -232,7 +250,7 @@ export function Reports() {
         <div className="overflow-x-auto border-b border-stone-200"><div role="tablist" aria-label="报表视图" className="flex min-w-max gap-7">{tabs.map((item) => <button key={item.id} id={`report-tab-${item.id}`} role="tab" aria-selected={tab === item.id} aria-controls="report-panel" onClick={() => setTab(item.id)} className={`-mb-px min-h-11 border-b-2 text-sm font-medium ${tab === item.id ? "border-emerald-700 text-emerald-700" : "border-transparent text-stone-600 hover:text-stone-900"}`}>{item.label}</button>)}</div></div>
         <div id="report-panel" role="tabpanel" aria-labelledby={`report-tab-${tab}`}>
           {tab === "overview" && <OverviewTab data={data} onMembers={() => setTab("members")} onNavigate={navigate} />}
-          {tab === "members" && <MembersTab data={data} reminded={reminded} onRemind={remind} onNavigate={navigate} />}
+          {tab === "members" && <MembersTab data={data} reminded={reminded} onRemind={remind} firstReminded={firstReminded} onRemindFirst={remindFirstClass} onNavigate={navigate} />}
           {tab === "courses" && <CoursesTab report={data.coursesReport} today={today} onNavigate={navigate} />}
           {tab === "revenue" && <RevenueTab report={data.revenueReport} onNavigate={navigate} />}
           {tab === "coaches" && <CoachesTab report={data.coachesReport} today={today} onNavigate={navigate} />}
@@ -263,6 +281,7 @@ type ReportData = {
   slots: PeriodFigures["slots"];
   active: unknown[];
   risk: RiskMember[];
+  awaiting: AwaitingMember[];
   lowPrivate: Array<{ name: string }>;
   expiring: Array<{ name: string; expiry?: string }>;
   prepaid: ReturnType<typeof prepaidBalance>;
@@ -309,13 +328,21 @@ function OverviewTab({ data, onMembers, onNavigate }: { data: ReportData; onMemb
   </div>;
 }
 
-function MembersTab({ data, reminded, onRemind, onNavigate }: { data: ReportData; reminded: Record<string, boolean>; onRemind: (member: RiskMember) => void; onNavigate: (path: string) => void }) {
+function MembersTab({ data, reminded, onRemind, firstReminded, onRemindFirst, onNavigate }: {
+  data: ReportData;
+  reminded: Record<string, boolean>;
+  onRemind: (member: RiskMember) => void;
+  firstReminded: Record<string, boolean>;
+  onRemindFirst: (member: AwaitingMember) => void;
+  onNavigate: (path: string) => void;
+}) {
   const [riskFilter, setRiskFilter] = useState<"全部" | RiskStatus>("全部");
   return <div className="space-y-5">
     <KpiGrid kpis={data.memberKpis} />
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-2"><ConversionFunnel /><VisitDistribution activeCount={data.active.length} /></div>
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-[2fr_1fr]"><CohortMatrix /><RenewalAnalysis renewals={data.figures.renewals} /></div>
     <RiskList members={data.risk} filter={riskFilter} onFilter={setRiskFilter} reminded={reminded} onRemind={onRemind} onAll={() => onNavigate("/members")} />
+    <AwaitingList members={data.awaiting} reminded={firstReminded} onRemind={onRemindFirst} onAll={() => onNavigate("/members")} />
   </div>;
 }
 
@@ -348,6 +375,10 @@ function Alerts({ data, onMembers, onNavigate }: { data: ReportData; onMembers: 
   }
   if (data.risk.length) {
     alerts.push({ kind: "预警", title: `${data.risk.length} 位会员超过 ${AT_RISK_DAYS} 天未到访`, detail: `其中 ${validRisk} 位卡包仍有效`, action: "查看名单", onClick: onMembers });
+  }
+  if (data.awaiting.length) {
+    const unbooked = data.awaiting.filter((member) => !member.firstClass).length;
+    alerts.push({ kind: "待办", title: `${data.awaiting.length} 位会员已购卡未上课`, detail: `${unbooked ? `${unbooked} 位未预约首课` : "均已预约首课"} · 最久已等 ${data.awaiting[0].daysWaiting} 天`, action: "查看名单", onClick: onMembers });
   }
   if (data.lowPrivate.length) {
     alerts.push({ kind: "机会", title: `${data.lowPrivate.length} 位私教学员剩余 ≤ 2 节`, detail: `续费机会约 ${yuan(data.lowPrivate.length * data.privatePrice)}`, action: "续费跟进", onClick: () => onNavigate("/members") });
@@ -391,6 +422,44 @@ function RiskList({ members, filter, onFilter, reminded, onRemind, onAll }: { me
     ["已过期", members.filter((member) => member.status === "已过期").length],
   ];
   return <section className={`${cardClass} overflow-hidden`}><div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 px-5 py-4"><div><h3 className="text-base font-semibold">流失风险会员</h3><p className="mt-1 text-[12.5px] text-stone-500">有上课记录但超过 {AT_RISK_DAYS} 天未到访 · 按未到访天数排序</p></div><div className="flex rounded-lg bg-stone-100 p-1" role="group" aria-label="卡包状态筛选">{options.map(([label, count]) => <button key={label} onClick={() => onFilter(label)} aria-pressed={filter === label} className={`min-h-11 rounded-md px-3 text-xs sm:min-h-9 ${filter === label ? "bg-white font-medium text-stone-900 shadow-sm" : "text-stone-600"}`}>{label} {count}</button>)}</div></div><div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm"><thead className="bg-stone-50 text-left text-[11px] uppercase tracking-wider text-stone-500"><tr><th className="px-5 py-3 font-medium">会员</th><th className="px-4 font-medium">卡包</th><th className="px-4 font-medium">最近到访</th><th className="px-4 font-medium">卡包状态</th><th className="px-5 text-right font-medium">操作</th></tr></thead><tbody>{visible.length === 0 ? <tr><td colSpan={5} className="px-5 py-10 text-center text-sm text-stone-500">暂无符合条件的会员</td></tr> : visible.map((member) => <tr key={member.id} className="border-t border-stone-100"><td className="px-5 py-3"><div className="flex items-center gap-3"><span className="flex size-9 items-center justify-center rounded-full bg-stone-100 text-sm text-stone-600">{member.name[0]}</span><div><div className="font-medium">{member.name}</div><div className="text-xs text-stone-500">{member.phone}</div></div></div></td><td className="px-4"><div className="flex flex-wrap gap-1.5">{member.cards.length ? member.cards.map((card) => <span key={card.label} className={`rounded-full px-2 py-1 text-xs ${card.kind === "private" ? "bg-amber-50 text-amber-700" : "bg-emerald-50 text-emerald-700"}`}>{card.label}</span>) : <span className="text-xs text-stone-500">暂无有效卡包</span>}</div></td><td className="px-4 tabular-nums text-stone-600">{member.lastClass}<div className="text-xs text-stone-500">{member.daysSince} 天前</div></td><td className="px-4"><span className={member.status === "已过期" ? "inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-1 text-xs text-rose-700" : "inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-1 text-xs text-sky-700"}>{member.status === "已过期" ? <AlertTriangle className="size-3" /> : <RefreshCw className="size-3" />}{member.status}</span></td><td className="px-5 text-right">{reminded[member.id] ? <span className="inline-flex min-h-11 items-center gap-1 text-xs text-emerald-700 sm:min-h-9"><Check className="size-3.5" />已提醒</span> : <button onClick={() => onRemind(member)} className="min-h-11 rounded-lg border border-stone-300 px-3 text-xs font-medium text-stone-700 hover:bg-stone-50 sm:min-h-9">提醒</button>}</td></tr>)}</tbody></table></div><div className="flex items-center justify-between border-t border-stone-100 px-5 py-3 text-xs text-stone-500"><span>显示 {visible.length} / {members.length} 人</span><button onClick={onAll} className="min-h-11 text-xs font-medium text-emerald-700 hover:text-emerald-900">在会员页查看全部 <ArrowRight className="inline size-3" /></button></div></section>;
+}
+
+/** Past this many days without a first class, the wait is shown as overdue. */
+const FIRST_CLASS_NUDGE_DAYS = 7;
+type FirstClassFilter = "全部" | "未预约" | "已预约";
+
+function AwaitingList({ members, reminded, onRemind, onAll }: { members: AwaitingMember[]; reminded: Record<string, boolean>; onRemind: (member: AwaitingMember) => void; onAll: () => void }) {
+  const [filter, setFilter] = useState<FirstClassFilter>("全部");
+  const visible = members.filter((member) => filter === "全部" || (filter === "已预约") === Boolean(member.firstClass));
+  const options: Array<[FirstClassFilter, number]> = [
+    ["全部", members.length],
+    ["未预约", members.filter((member) => !member.firstClass).length],
+    ["已预约", members.filter((member) => member.firstClass).length],
+  ];
+  const held = members.reduce((sum, member) => sum + member.price, 0);
+  return <section className={`${cardClass} overflow-hidden`}>
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 px-5 py-4">
+      <div><h3 className="text-base font-semibold">已购卡未上课</h3><p className="mt-1 text-[12.5px] text-stone-500">月卡/季卡已付款、还没上第一节课 · 首次签到后起算 · 按已等天数排序</p></div>
+      <div className="flex rounded-lg bg-stone-100 p-1" role="group" aria-label="首课预约筛选">{options.map(([label, count]) => <button key={label} onClick={() => setFilter(label)} aria-pressed={filter === label} className={`min-h-11 rounded-md px-3 text-xs sm:min-h-9 ${filter === label ? "bg-white font-medium text-stone-900 shadow-sm" : "text-stone-600"}`}>{label} {count}</button>)}</div>
+    </div>
+    <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm">
+      <thead className="bg-stone-50 text-left text-[11px] uppercase tracking-wider text-stone-500"><tr><th className="px-5 py-3 font-medium">会员</th><th className="px-4 font-medium">卡包</th><th className="px-4 font-medium">购卡日期</th><th className="px-4 font-medium">首课预约</th><th className="px-5 text-right font-medium">操作</th></tr></thead>
+      <tbody>{visible.length === 0
+        ? <tr><td colSpan={5} className="px-5 py-10 text-center text-sm text-stone-500">{members.length ? "暂无符合条件的会员" : "所有已购卡会员都已开始上课"}</td></tr>
+        : visible.map((member) => <tr key={member.id} className="border-t border-stone-100">
+          <td className="px-5 py-3"><div className="flex items-center gap-3"><span className="flex size-9 items-center justify-center rounded-full bg-stone-100 text-sm text-stone-600">{member.name[0]}</span><div><div className="font-medium">{member.name}</div><div className="text-xs text-stone-500">{member.phone}</div></div></div></td>
+          <td className="px-4"><span className="rounded-full bg-amber-50 px-2 py-1 text-xs text-amber-700">{member.passName} · 待激活</span><div className="mt-1 text-xs text-stone-500">预收 {yuan(member.price)}</div></td>
+          <td className="px-4 tabular-nums text-stone-600">{member.purchasedAt}<div className={`text-xs ${member.daysWaiting >= FIRST_CLASS_NUDGE_DAYS ? "font-medium text-amber-700" : "text-stone-500"}`}>{member.daysWaiting ? `已等 ${member.daysWaiting} 天` : "今天购买"}</div></td>
+          <td className="px-4">{member.firstClass
+            ? <><span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-xs text-emerald-700"><CalendarDays className="size-3" />已预约</span><div className="mt-1 text-xs tabular-nums text-stone-600">{member.firstClass.date.slice(5, 7)}月{member.firstClass.date.slice(8, 10)}日 {member.firstClass.time} · {member.firstClass.className}</div></>
+            : <span className="rounded-full bg-stone-100 px-2 py-1 text-xs text-stone-600">未预约</span>}</td>
+          <td className="px-5 text-right">{reminded[member.id]
+            ? <span className="inline-flex min-h-11 items-center gap-1 text-xs text-emerald-700 sm:min-h-9"><Check className="size-3.5" />已提醒</span>
+            : <button onClick={() => onRemind(member)} className="min-h-11 rounded-lg border border-stone-300 px-3 text-xs font-medium text-stone-700 hover:bg-stone-50 sm:min-h-9">{member.firstClass ? "提醒上课" : "邀约首课"}</button>}</td>
+        </tr>)}</tbody>
+    </table></div>
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 px-5 py-3 text-xs text-stone-500"><span>显示 {visible.length} / {members.length} 人 · 预收 {yuan(held)} 待开课</span><button onClick={onAll} className="min-h-11 text-xs font-medium text-emerald-700 hover:text-emerald-900">在会员页查看全部 <ArrowRight className="inline size-3" /></button></div>
+  </section>;
 }
 
 type EndLabelProps = { x?: number; y?: number; index?: number; value?: number };

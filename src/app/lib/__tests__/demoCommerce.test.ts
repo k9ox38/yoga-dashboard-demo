@@ -121,6 +121,13 @@ describe("who bought each pass", () => {
     }
   });
 
+  it("every not-yet-activated pass has the paid order that bought it", () => {
+    for (const member of members.filter((m) => m.monthlyPackageId && !m.monthlyActivatedAt)) {
+      const bought = orders.filter((item) => item.memberId === member.id && item.packageId === member.monthlyPackageId && item.status === "已支付");
+      expect(bought.length, member.name).toBeGreaterThanOrEqual(1);
+    }
+  });
+
   it("a not-yet-activated pass was bought within the last month", () => {
     for (const member of members.filter((m) => m.monthlyPackageId && !m.monthlyActivatedAt)) {
       for (const order of orders.filter((item) => item.memberId === member.id && item.packageId === member.monthlyPackageId && item.status === "已支付")) {
