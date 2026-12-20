@@ -23,6 +23,7 @@ import type { ClassSession, ClassTemplate, Member, Reservation } from "./data";
 import { localDate } from "../lib/dates";
 import { computeMonthlyStatus } from "../lib/cardStatus";
 import { bookingPackName, openGroupPacks, type BookingEligibility } from "../lib/memberCards";
+import { FIRST_CLASS_NUDGE_DAYS, awaitingFirstClass, firstClassWhen, type AwaitingMember } from "../lib/reportMetrics";
 import { MemberCardDrawer, type MemberPackagePreset } from "./MemberCardDrawer";
 import { SelectMenu } from "./SelectMenu";
 import { MemberPurchases } from "./MemberPurchases";
@@ -79,6 +80,15 @@ function DrawerShell({ title, description, onClose, children }: { title: string;
       </div>
     </div>
   );
+}
+
+/** For a pass bought but not started: how long it has waited and whether a first class is booked. */
+function WaitingNote({ waiting }: { waiting?: AwaitingMember }) {
+  if (!waiting) return <span className="text-xs text-slate-500">首次上课后起算</span>;
+  return <div className="text-xs leading-5">
+    <div className={waiting.daysWaiting >= FIRST_CLASS_NUDGE_DAYS ? "font-medium text-amber-700" : "text-slate-500"}>{waiting.daysWaiting ? `已等 ${waiting.daysWaiting} 天` : "今天购买"}</div>
+    <div className={`tabular-nums ${waiting.firstClass ? "text-emerald-700" : "text-slate-500"}`}>{waiting.firstClass ? `首课 ${firstClassWhen(waiting.firstClass)}` : "未约首课"}</div>
+  </div>;
 }
 
 function StatusPill({ status }: { status: Member["monthlyStatus"] }) {
@@ -203,6 +213,11 @@ export function Members() {
     () => storeMembers.map((member) => ({ ...member, monthlyStatus: computeMonthlyStatus(member, todayKey) })),
     [storeMembers, todayKey],
   );
+  // Passes bought but not started: how long each has waited and its first class, as in 数据报表.
+  const awaiting = useMemo(
+    () => new Map(awaitingFirstClass(storeMembers, packages, reservations, todayKey).map((item, rank) => [item.id, { ...item, rank }])),
+    [storeMembers, packages, reservations, todayKey],
+  );
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<string | undefined>();
   const [drawer, setDrawer] = useState<DrawerState>(null);
@@ -216,11 +231,20 @@ export function Members() {
   const [pageSize, setPageSize] = useState(10);
 
   useEffect(() => {
-    // Arriving with a member opens their page; any other visit (the sidebar's 会员 link) shows the list.
-    const state = location.state as { memberId?: string; tab?: string } | null;
+    // Arriving with a member opens their page; any other visit (the sidebar's 会员 link) shows the list,
+    // filtered when the link names a quick filter (数据报表's 已购卡未上课 opens 月卡待激活).
+    const state = location.state as { memberId?: string; tab?: string; filter?: string } | null;
     setSelectedMemberId(state?.memberId ?? null);
     setDetailTab(state?.tab);
     setNotice("");
+    if (state?.filter) {
+      setQuickFilter(state.filter);
+      setStatus("全部");
+      setWechat("全部");
+      setKeyword("");
+      setDraftKeyword("");
+      setPage(1);
+    }
   }, [location.key, location.state]);
 
   const filtered = useMemo(() => members.filter((member) => {
@@ -230,9 +254,14 @@ export function Members() {
     const matchesQuick = quickFilter === "全部会员" || (quickFilter === "月卡待激活" && member.monthlyStatus === "待激活") || (quickFilter === "月卡即将到期" && member.monthlyStatus === "即将到期") || (quickFilter === "私教次数不足" && member.privateRemaining < 3);
     return matchesKeyword && matchesStatus && matchesWechat && matchesQuick;
   }), [members, keyword, status, wechat, quickFilter]);
+  // Showing only 待激活 passes: longest wait first, as in 数据报表 (a frozen one, not waiting, goes last).
+  const byWait = quickFilter === "月卡待激活" || status === "待激活";
+  const ordered = byWait
+    ? [...filtered].sort((a, b) => (awaiting.get(a.id)?.rank ?? awaiting.size) - (awaiting.get(b.id)?.rank ?? awaiting.size))
+    : filtered;
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
-  const visibleMembers = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const visibleMembers = ordered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const selectedMember = members.find((member) => member.id === selectedMemberId) ?? null;
   const drawerMember = drawer && "memberId" in drawer ? members.find((member) => member.id === drawer.memberId) : null;
   const today = new Date();
@@ -309,8 +338,8 @@ export function Members() {
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">{stats.map(({ label, value, icon: Icon, warm }) => <div key={label} className={`${cardClass} flex min-w-0 items-center gap-3 p-4 sm:gap-5 sm:p-5`}><div className={`flex size-10 shrink-0 items-center justify-center rounded-full sm:size-16 ${warm ? "bg-orange-50 text-amber-700" : "bg-booking-soft text-emerald-700"}`}><Icon className="size-5 sm:size-7" strokeWidth={1.8} /></div><div className="min-w-0"><div className="text-sm text-slate-600">{label}</div><div className="mt-1 text-2xl sm:text-3xl font-semibold tabular-nums text-slate-950">{value}</div></div></div>)}</div>
       <section className={`${cardClass} p-5`}><div className="grid items-center gap-4 md:grid-cols-2 xl:grid-cols-[minmax(240px,1.45fr)_minmax(180px,0.8fr)_minmax(180px,0.8fr)_auto]"><div className="relative"><Search className="absolute left-4 top-3.5 size-4 text-slate-500" /><Input value={draftKeyword} onChange={(event) => setDraftKeyword(event.target.value)} placeholder="姓名 / 手机号" className="h-11 border-slate-200 bg-white pl-11" /></div><div className="flex items-center gap-3"><span className="shrink-0 text-sm font-medium">月卡状态:</span><SimpleSelect value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={["全部", "有效", "待激活", "即将到期", "已到期", "暂无月卡"]} ariaLabel="月卡状态" className={`w-full ${filterTriggerClass}`} /></div><div className="flex items-center gap-3"><span className="shrink-0 text-sm font-medium">微信绑定:</span><SimpleSelect value={wechat} onChange={(value) => { setWechat(value); setPage(1); }} options={["全部", "已绑定", "未绑定"]} ariaLabel="微信绑定" className={`w-full ${filterTriggerClass}`} /></div><div className="flex gap-3"><Button className={`${primaryButtonClass} min-w-24`} onClick={() => { setKeyword(draftKeyword.trim()); setPage(1); }}>查询</Button><Button variant="outline" className="h-11 min-w-24 rounded-lg border-slate-300" onClick={() => { setDraftKeyword(""); setKeyword(""); setStatus("全部"); setWechat("全部"); setQuickFilter("全部会员"); setPage(1); }}>重置</Button></div></div><div className="mt-4 flex flex-wrap gap-3">{["全部会员", "月卡待激活", "月卡即将到期", "私教次数不足"].map((item) => <Button key={item} onClick={() => { setQuickFilter(item); setPage(1); }} className={`h-9 rounded-full px-5 ${quickFilter === item ? "bg-emerald-600 text-white hover:bg-emerald-700" : "bg-slate-100 text-slate-700 hover:bg-slate-200"}`}>{item}</Button>)}</div></section>
       <section className={`${cardClass} overflow-hidden`}>
-        <div className="flex items-center justify-between px-5 py-4"><div className="text-lg font-semibold text-slate-950">会员列表</div><div className="text-sm text-slate-500">共 {filtered.length} 位会员</div></div>
-        <div className="overflow-x-auto"><table className="w-full min-w-[1040px] text-left text-sm"><thead className="bg-slate-50 text-slate-600"><tr>{["会员", "微信绑定", "月卡状态", "私教次数", "最近上课", "操作"].map((heading) => <th key={heading} className="px-5 py-4 font-medium">{heading}</th>)}</tr></thead><tbody>{visibleMembers.map((member) => <tr key={member.id} className="border-b border-slate-100 transition hover:bg-slate-50/70"><td className="px-5 py-3"><div className="flex items-center gap-3"><div className="flex size-11 items-center justify-center rounded-full bg-slate-100 text-base text-slate-600">{member.name.slice(0, 1)}</div><div><div className="font-semibold text-slate-900">{member.name}</div><div className="mt-0.5 text-xs text-slate-500">{member.phone}</div></div></div></td><td className="px-5 py-3"><span className={`rounded-lg px-3 py-1 text-xs ${member.wechat ? "bg-blue-50 text-blue-700" : "bg-slate-100 text-slate-600"}`}>{member.wechat ? "已绑定" : "未绑定"}</span></td><td className="px-5 py-3"><div className="flex items-center gap-2"><StatusPill status={member.monthlyStatus} />{member.expiry && <span className="text-xs text-slate-500">到期 {member.expiry}</span>}{member.monthlyStatus === "待激活" && <span className="text-xs text-slate-500">首次上课后起算</span>}{member.monthlyFrozen && <span className="text-xs text-blue-700">已冻结</span>}</div></td><td className="px-5 py-3">{member.privateRemaining ? <div><div className="text-slate-900">可用 {member.privateRemaining} 次</div><div className="mt-0.5 text-xs text-slate-500">冻结 {member.frozen} 次{member.privateFrozen ? " · 卡包已冻结" : ""}</div></div> : member.privateRefunded ? <span className="text-slate-500">私教卡已退款</span> : <span className="text-amber-700">已购卡，待激活</span>}</td><td className="px-5 py-3 tabular-nums text-slate-600">{member.lastClass ?? "—"}</td><td className="px-5 py-3"><div className="flex items-center gap-3 text-emerald-700"><Button variant="link" className="h-auto p-0 text-emerald-700" onClick={() => { setSelectedMemberId(member.id); setNotice(""); }}>查看</Button><span className="text-slate-300">|</span><Button variant="link" className="h-auto p-0 text-emerald-700" onClick={() => { setNotice(""); setDrawer({ type: "card", memberId: member.id }); }}>{member.monthlyStatus === "待激活" || member.monthlyStatus === "暂无月卡" ? "开卡" : member.monthlyStatus === "已到期" ? "续费" : "购卡续费"}</Button><span className="text-slate-300">|</span><Button variant="link" className="h-auto p-0 text-emerald-700" onClick={() => setSelectedMemberId(member.id)}>更多</Button></div></td></tr>)}</tbody></table>{filtered.length === 0 && <div className="py-16 text-center text-sm text-slate-500">没有符合条件的会员，请调整筛选条件。</div>}</div>
+        <div className="flex items-center justify-between px-5 py-4"><div className="text-lg font-semibold text-slate-950">会员列表</div><div className="text-sm text-slate-500">共 {filtered.length} 位会员{byWait && " · 按已等天数排序"}</div></div>
+        <div className="overflow-x-auto"><table className="w-full min-w-[1040px] text-left text-sm"><thead className="bg-slate-50 text-slate-600"><tr>{["会员", "微信绑定", "月卡状态", "私教次数", "最近上课", "操作"].map((heading) => <th key={heading} className="px-5 py-4 font-medium">{heading}</th>)}</tr></thead><tbody>{visibleMembers.map((member) => <tr key={member.id} className="border-b border-slate-100 transition hover:bg-slate-50/70"><td className="px-5 py-3"><div className="flex items-center gap-3"><div className="flex size-11 items-center justify-center rounded-full bg-slate-100 text-base text-slate-600">{member.name.slice(0, 1)}</div><div><div className="font-semibold text-slate-900">{member.name}</div><div className="mt-0.5 text-xs text-slate-500">{member.phone}</div></div></div></td><td className="px-5 py-3"><span className={`rounded-lg px-3 py-1 text-xs ${member.wechat ? "bg-blue-50 text-blue-700" : "bg-slate-100 text-slate-600"}`}>{member.wechat ? "已绑定" : "未绑定"}</span></td><td className="px-5 py-3"><div className="flex items-center gap-2"><StatusPill status={member.monthlyStatus} />{member.expiry && <span className="text-xs text-slate-500">到期 {member.expiry}</span>}{member.monthlyStatus === "待激活" && <WaitingNote waiting={awaiting.get(member.id)} />}{member.monthlyFrozen && <span className="text-xs text-blue-700">已冻结</span>}</div></td><td className="px-5 py-3">{member.privateRemaining ? <div><div className="text-slate-900">可用 {member.privateRemaining} 次</div><div className="mt-0.5 text-xs text-slate-500">冻结 {member.frozen} 次{member.privateFrozen ? " · 卡包已冻结" : ""}</div></div> : member.privateRefunded ? <span className="text-slate-500">私教卡已退款</span> : <span className="text-amber-700">已购卡，待激活</span>}</td><td className="px-5 py-3 tabular-nums text-slate-600">{member.lastClass ?? "—"}</td><td className="px-5 py-3"><div className="flex items-center gap-3 text-emerald-700"><Button variant="link" className="h-auto p-0 text-emerald-700" onClick={() => { setSelectedMemberId(member.id); setNotice(""); }}>查看</Button><span className="text-slate-300">|</span><Button variant="link" className="h-auto p-0 text-emerald-700" onClick={() => { setNotice(""); setDrawer({ type: "card", memberId: member.id }); }}>{member.monthlyStatus === "待激活" || member.monthlyStatus === "暂无月卡" ? "开卡" : member.monthlyStatus === "已到期" ? "续费" : "购卡续费"}</Button><span className="text-slate-300">|</span><Button variant="link" className="h-auto p-0 text-emerald-700" onClick={() => setSelectedMemberId(member.id)}>更多</Button></div></td></tr>)}</tbody></table>{filtered.length === 0 && <div className="py-16 text-center text-sm text-slate-500">没有符合条件的会员，请调整筛选条件。</div>}</div>
         <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4"><SimpleSelect value={String(pageSize)} onChange={(value) => { setPageSize(Number(value)); setPage(1); }} options={["10", "20"]} optionLabels={{ "10": "每页 10 条", "20": "每页 20 条" }} ariaLabel="每页条数" className="w-32" /><div className="flex gap-2"><Button variant="outline" size="icon" className="size-9" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}><ChevronLeft /></Button>{Array.from({ length: totalPages }, (_, index) => index + 1).map((number) => <Button key={number} variant={currentPage === number ? "default" : "outline"} size="icon" onClick={() => setPage(number)} className={`size-9 ${currentPage === number ? "bg-emerald-600 text-white hover:bg-emerald-700" : ""}`}>{number}</Button>)}<Button variant="outline" size="icon" className="size-9" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}><ChevronRight /></Button></div></div>
       </section>
       <div className="flex items-center gap-2 text-xs text-slate-500"><Info className="size-4" />当前显示每页 {pageSize} 条；手机号验证后关联微信账号，线下购卡由管理员登记。</div>

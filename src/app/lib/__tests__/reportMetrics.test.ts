@@ -9,6 +9,7 @@ import {
   AT_RISK_DAYS,
   atRiskMembers,
   awaitingFirstClass,
+  firstClassWhen,
   dataUpdatedStamp,
   holdsGroupCard,
   holdsPrivateCard,
@@ -152,6 +153,11 @@ describe("已购卡未上课: passes bought but waiting for the first class", ()
   const today = localDate();
   const seeded = withOrderCards(members, demoOrders, packageProducts, today);
   const list = (people = seeded, bookings: Reservation[] = reservations) => awaitingFirstClass(people, packageProducts, bookings, today);
+
+  it("labels a booked first class by month, day and time", () => {
+    expect(firstClassWhen({ date: "2026-12-21", time: "06:30", className: "进阶强化" })).toBe("12月21日 06:30");
+    expect(firstClassWhen({ date: "2027-01-05", time: "18:00", className: "力量塑形" })).toBe("01月05日 18:00");
+  });
   const booking = (memberId: string, status: Reservation["status"], date = addDays(today, 1)): Reservation => ({
     id: `b-${memberId}`, member: "", memberId, sessionId: "s4", className: "进阶强化", date, time: "06:30", status, benefit: "月卡权益", bookedAt: `${today} 09:00`,
   });

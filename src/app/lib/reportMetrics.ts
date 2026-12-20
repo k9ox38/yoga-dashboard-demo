@@ -204,6 +204,13 @@ export function awaitingFirstClass(members: Member[], packages: PackageProduct[]
     .sort((a, b) => b.daysWaiting - a.daysWaiting || a.name.localeCompare(b.name, "zh"));
 }
 
+/** From this many days of waiting, a pass bought but not started is shown in amber. */
+export const FIRST_CLASS_NUDGE_DAYS = 7;
+
+/** When a booked first class is, e.g. 12月21日 06:30. */
+export const firstClassWhen = (firstClass: NonNullable<AwaitingMember["firstClass"]>) =>
+  `${firstClass.date.slice(5, 7)}月${firstClass.date.slice(8, 10)}日 ${firstClass.time}`;
+
 export function lowPrivateBalanceMembers(members: Member[], max = 2): Member[] {
   return members.filter((member) => member.privateRemaining > 0 && member.privateRemaining <= max);
 }

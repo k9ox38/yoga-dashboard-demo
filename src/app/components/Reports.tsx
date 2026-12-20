@@ -10,7 +10,7 @@ import { useStore } from "../store-context";
 import { localDate, localDateTime, recentMonthKeys } from "../lib/dates";
 import { downloadCsv } from "../lib/csv";
 import {
-  AT_RISK_DAYS, PERIOD_PRESETS, atRiskMembers, awaitingFirstClass, dataUpdatedStamp, expiringPassMembers,
+  AT_RISK_DAYS, FIRST_CLASS_NUDGE_DAYS, PERIOD_PRESETS, atRiskMembers, awaitingFirstClass, dataUpdatedStamp, expiringPassMembers, firstClassWhen,
   lowPrivateBalanceMembers, lowestUpcomingFill, membersWithValidCards, pendingRecon, periodRange,
   prepaidBalance, prepaidByMember, rangeText, recentlyActiveMembers, upcomingSessions,
   type AwaitingMember, type PeriodPreset, type RiskMember, type RiskStatus,
@@ -334,7 +334,7 @@ function MembersTab({ data, reminded, onRemind, firstReminded, onRemindFirst, on
   onRemind: (member: RiskMember) => void;
   firstReminded: Record<string, boolean>;
   onRemindFirst: (member: AwaitingMember) => void;
-  onNavigate: (path: string) => void;
+  onNavigate: (path: string, options?: { state?: unknown }) => void;
 }) {
   const [riskFilter, setRiskFilter] = useState<"全部" | RiskStatus>("全部");
   return <div className="space-y-5">
@@ -342,7 +342,7 @@ function MembersTab({ data, reminded, onRemind, firstReminded, onRemindFirst, on
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-2"><ConversionFunnel /><VisitDistribution activeCount={data.active.length} /></div>
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-[2fr_1fr]"><CohortMatrix /><RenewalAnalysis renewals={data.figures.renewals} /></div>
     <RiskList members={data.risk} filter={riskFilter} onFilter={setRiskFilter} reminded={reminded} onRemind={onRemind} onAll={() => onNavigate("/members")} />
-    <AwaitingList members={data.awaiting} reminded={firstReminded} onRemind={onRemindFirst} onAll={() => onNavigate("/members")} />
+    <AwaitingList members={data.awaiting} reminded={firstReminded} onRemind={onRemindFirst} onAll={() => onNavigate("/members", { state: { filter: "月卡待激活" } })} />
   </div>;
 }
 
@@ -425,7 +425,6 @@ function RiskList({ members, filter, onFilter, reminded, onRemind, onAll }: { me
 }
 
 /** Past this many days without a first class, the wait is shown as overdue. */
-const FIRST_CLASS_NUDGE_DAYS = 7;
 type FirstClassFilter = "全部" | "未预约" | "已预约";
 
 function AwaitingList({ members, reminded, onRemind, onAll }: { members: AwaitingMember[]; reminded: Record<string, boolean>; onRemind: (member: AwaitingMember) => void; onAll: () => void }) {
@@ -451,7 +450,7 @@ function AwaitingList({ members, reminded, onRemind, onAll }: { members: Awaitin
           <td className="px-4"><span className="rounded-full bg-amber-50 px-2 py-1 text-xs text-amber-700">{member.passName} · 待激活</span><div className="mt-1 text-xs text-stone-500">预收 {yuan(member.price)}</div></td>
           <td className="px-4 tabular-nums text-stone-600">{member.purchasedAt}<div className={`text-xs ${member.daysWaiting >= FIRST_CLASS_NUDGE_DAYS ? "font-medium text-amber-700" : "text-stone-500"}`}>{member.daysWaiting ? `已等 ${member.daysWaiting} 天` : "今天购买"}</div></td>
           <td className="px-4">{member.firstClass
-            ? <><span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-xs text-emerald-700"><CalendarDays className="size-3" />已预约</span><div className="mt-1 text-xs tabular-nums text-stone-600">{member.firstClass.date.slice(5, 7)}月{member.firstClass.date.slice(8, 10)}日 {member.firstClass.time} · {member.firstClass.className}</div></>
+            ? <><span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-xs text-emerald-700"><CalendarDays className="size-3" />已预约</span><div className="mt-1 text-xs tabular-nums text-stone-600">{firstClassWhen(member.firstClass)} · {member.firstClass.className}</div></>
             : <span className="rounded-full bg-stone-100 px-2 py-1 text-xs text-stone-600">未预约</span>}</td>
           <td className="px-5 text-right">{reminded[member.id]
             ? <span className="inline-flex min-h-11 items-center gap-1 text-xs text-emerald-700 sm:min-h-9"><Check className="size-3.5" />已提醒</span>
