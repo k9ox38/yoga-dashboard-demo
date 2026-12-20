@@ -9,7 +9,7 @@ import {
   paidRevenueTotal,
 } from "../demoCommerce";
 import { computeMonthlyStatus } from "../cardStatus";
-import { addDays, localDate, recentMonthKeys } from "../dates";
+import { addDays, daysBetween, localDate, parseLocalDate, recentMonthKeys } from "../dates";
 import { ledgerStart } from "../reportSamples";
 
 describe("demo commerce coherence", () => {
@@ -125,6 +125,32 @@ describe("who bought each pass", () => {
     for (const member of members.filter((m) => m.monthlyPackageId && !m.monthlyActivatedAt)) {
       const bought = orders.filter((item) => item.memberId === member.id && item.packageId === member.monthlyPackageId && item.status === "已支付");
       expect(bought.length, member.name).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it("a not-yet-activated pass keeps its purchase date from day to day until it is a month old", () => {
+    const pending = members.filter((m) => m.monthlyPackageId && !m.monthlyActivatedAt && !m.monthlyRefunded);
+    expect(pending.length).toBeGreaterThan(0);
+    const boughtOn = (day: string) => {
+      const paid = buildDemoOrders(parseLocalDate(day)).filter((item) => item.status === "已支付" && item.paidAt);
+      return new Map(pending.map((member) => [member.id, paid
+        .filter((item) => item.memberId === member.id && item.packageId === member.monthlyPackageId)
+        .map((item) => item.paidAt!.slice(0, 10)).sort().at(-1)]));
+    };
+    let previous = boughtOn(addDays(today, -31));
+    for (let offset = -30; offset <= 60; offset += 1) {
+      const day = addDays(today, offset);
+      const current = boughtOn(day);
+      for (const member of pending) {
+        const bought = current.get(member.id);
+        expect(bought, `${member.name} on ${day}`).toBeDefined();
+        const waited = daysBetween(bought!, day);
+        expect(waited >= 1 && waited <= 30, `${member.name} on ${day}: bought ${bought}`).toBe(true);
+        const before = previous.get(member.id)!;
+        // Same order as yesterday, or yesterday's had just reached 30 days and a newer one took over.
+        if (bought !== before) expect([daysBetween(before, day), waited], `${member.name} on ${day}: ${before} → ${bought}`).toEqual([31, 1]);
+      }
+      previous = current;
     }
   });
 

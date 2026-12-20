@@ -1,4 +1,4 @@
-import { addDays, addDaysFromToday, localDate, recentMonthKeys, shiftLocalDateTime } from "./dates";
+import { addDays, addDaysFromToday, daysBetween, localDate, recentMonthKeys, shiftLocalDateTime } from "./dates";
 import { members, packageProducts, type Member, type PackageProduct } from "../components/data";
 import { SAMPLE_CHANNEL_SHARES, SAMPLE_REFUND_PACKAGE, ledgerStart, planMonth, stableRandom } from "./reportSamples";
 
@@ -147,6 +147,19 @@ function buyersOf(product: PackageProduct): Member[] {
 /** A 月卡/季卡 renewal is bought up to this many days before the term it pays for starts. */
 const RENEWAL_LEAD_DAYS = 30;
 
+/** A pass that is not activated yet was bought within this many days. */
+const PENDING_WINDOW_DAYS = 30;
+
+/**
+ * The day a member's not-yet-activated pass was bought, 1 to 30 days ago. It stays the same from
+ * day to day, so the wait grows by one a day; the day it would turn 31 days old, it moves a month on.
+ */
+function pendingPurchaseDay(memberId: string, todayKey: string): string {
+  const phase = Math.floor(stableRandom(`${memberId}|pending-day`) * PENDING_WINDOW_DAYS);
+  const cycleDay = (daysBetween("2000-01-01", todayKey) - phase) % PENDING_WINDOW_DAYS;
+  return addDays(todayKey, -(1 + ((cycleDay + PENDING_WINDOW_DAYS) % PENDING_WINDOW_DAYS)));
+}
+
 /** One term of a member's pass: the purchase that paid for it is one sale in the order ledger. */
 type PassTerm = { memberId: string; start: string };
 
@@ -292,17 +305,30 @@ function routineOrders(specials: DemoOrder[], today: Date): DemoOrder[] {
     // Hand-written orders count too, an unpaid one included: that member is already buying this pass.
     specials.filter((special) => special.packageId === product.id && (SOLD_STATUSES.includes(special.status) || special.status === "待支付")).forEach((special) => record(findMember(special.memberId)));
     const productSales = ledgerSales.filter((sale) => sale.packageId === product.id).sort((a, b) => a.day.localeCompare(b.day));
-    // A pass bought but not yet activated takes one of this pass's sales from the last month first,
-    // picked at random so the dates spread, so every such pass has the order that bought it.
+    // A pass bought but not yet activated has the order that bought it, on its member's purchase day
+    // (pendingPurchaseDay). The plan's sale of this pass nearest that day in the same month moves to it,
+    // so monthly totals stay the plan's; the order's details come from the member and the day, so the
+    // order stays the same from one day to the next.
+    const moved = new Set<string>();
     for (const member of members.filter((item) => item.monthlyPackageId === product.id && !item.monthlyActivatedAt && !item.monthlyRefunded)) {
       if (bought.get(member.id)) continue; // a hand-written order already covers it
-      const recent = productSales.filter((sale) => sale.day >= addDays(todayKey, -RENEWAL_LEAD_DAYS));
-      if (!recent.length) break;
-      const sale = recent[Math.floor(stableRandom(`${member.id}|${product.id}|pending`) * recent.length)];
-      productSales.splice(productSales.indexOf(sale), 1);
+      const day = pendingPurchaseDay(member.id, todayKey);
+      const nearest = (list: typeof sales) => list
+        .filter((sale) => sale.packageId === product.id && !moved.has(sale.key))
+        .sort((a, b) => Math.abs(daysBetween(a.day, day)) - Math.abs(daysBetween(b.day, day)) || a.day.localeCompare(b.day))[0];
+      // Another month's sale only if this month has none left.
+      const sale = nearest(sales.filter((item) => item.day.slice(0, 7) === day.slice(0, 7))) ?? nearest(productSales);
+      if (!sale) continue;
+      moved.add(sale.key);
+      const inProduct = productSales.indexOf(sale);
+      if (inProduct >= 0) productSales.splice(inProduct, 1);
+      const purchase = { day, packageId: product.id, key: `${day}|${product.id}|pending|${member.id}` };
+      const inLedgerAt = ledgerSales.indexOf(sale);
+      if (inLedgerAt >= 0) ledgerSales[inLedgerAt] = purchase;
+      else ledgerSales.push(purchase);
       const term = terms.findIndex((item) => item.memberId === member.id);
       if (term >= 0) terms.splice(term, 1);
-      buyerOf.set(sale.key, member);
+      buyerOf.set(purchase.key, member);
       record(member);
     }
     const unmatched: typeof productSales = [];
