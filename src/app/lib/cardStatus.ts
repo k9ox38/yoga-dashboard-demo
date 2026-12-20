@@ -27,6 +27,18 @@ export function computeMonthlyStatus(member: MonthlyFields, today: string = loca
   return "有效";
 }
 
+export type PrivateStatus = "有次数" | "已用完" | "已退款" | "暂无私教卡";
+
+/**
+ * A member's private-class balance in a word. Sessions held for a booking still count as theirs, and a
+ * private pack works from the day it is bought, so there is no 待激活 here.
+ */
+export function privateStatus(member: Pick<Member, "privateRemaining" | "frozen" | "privateRefunded" | "privatePackageId">): PrivateStatus {
+  if (member.privateRemaining + member.frozen > 0) return "有次数";
+  if (member.privateRefunded) return "已退款";
+  return member.privatePackageId ? "已用完" : "暂无私教卡";
+}
+
 /** Expiry day itself remains usable (inclusive). */
 export function isExpiryActive(expireAt: string | undefined, today: string = localDate()): boolean {
   if (!expireAt) return true;

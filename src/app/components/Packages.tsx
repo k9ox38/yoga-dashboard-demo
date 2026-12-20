@@ -250,7 +250,7 @@ export function PackageEditor({ readOnly = false }: { readOnly?: boolean }) {
 }
 
 function MemberCardsModal({ member, cards, onClose }: { member: Member; cards: UserCard[]; onClose: () => void }) {
-  return <Modal title="会员卡包详情" subtitle={`${member.name} · ${member.phone}`} onClose={onClose}><div className="space-y-3 p-5">{cards.map((card) => <div key={card.id} className="rounded-lg border border-stone-200 p-4"><div className="flex items-center justify-between"><div className="font-medium text-stone-900">{card.product.name}</div><Badge className="bg-stone-100 text-stone-600">{card.frozen ? "已冻结" : cardStatus(card, card.product)}</Badge></div><div className="mt-2 text-xs text-stone-500">{card.product.code} · 购买于 {card.purchasedAt}</div></div>)}</div></Modal>;
+  return <Modal title="会员卡包详情" subtitle={`${member.name} · ${member.phone}`} onClose={onClose}><div className="space-y-3 p-5">{!cards.length && <div className="py-8 text-center text-sm text-stone-500">暂无卡包</div>}{cards.map((card) => <div key={card.id} className="rounded-lg border border-stone-200 p-4"><div className="flex items-center justify-between"><div className="font-medium text-stone-900">{card.product.name}</div><Badge className="bg-stone-100 text-stone-600">{card.frozen ? "已冻结" : cardStatus(card, card.product)}</Badge></div><div className="mt-2 text-xs text-stone-500">{card.product.code} · 购买于 {card.purchasedAt}</div></div>)}</div></Modal>;
 }
 
 function CardActionModal({ action, onClose, onSubmit }: { action: CardAction; onClose: () => void; onSubmit: (value: number, reason: string) => void }) {

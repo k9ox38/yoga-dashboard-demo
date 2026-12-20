@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, members, packageProducts, reservations, type Member, type Reservation } from "../../components/data";
 import { demoOrders } from "../demoCommerce";
-import { isMonthlyBookable } from "../cardStatus";
+import { isMonthlyBookable, privateStatus } from "../cardStatus";
 import { addDays, localDate } from "../dates";
 import { atRiskMembers, prepaidBalance, prepaidByMember, recentlyActiveMembers } from "../reportMetrics";
 import { applyBookingStatus, bookingEligibility, cardForOrder, chargeForBooking, grantCard, groupPackFor, lastClassDate, passActivationText, refundCard, withOrderCards, withPassActivation } from "../memberCards";
@@ -333,5 +333,39 @@ describe("a 待激活 pass starts at the member's first class", () => {
     expect(recognitionOn(today, source([started])).passes.amount).toBe(0);
     expect(recognitionOn(addDays(today, 1), source([started])).passes.amount).toBeCloseTo(680 / 30);
     expect(recognitionOn(addDays(today, 1), source([chenYue])).passes.amount).toBe(0);
+  });
+});
+
+describe("私教卡: only members who bought one have one", () => {
+  const privateCards = (who: Member) => who.cards.filter((card) => pkg(card.packageId).scope === "private");
+
+  it("a seed member has a private card only with private sessions, free or held", () => {
+    for (const who of members) {
+      const sessions = who.privateRemaining + who.frozen;
+      expect(privateCards(who).length, who.name).toBe(sessions > 0 ? 1 : 0);
+      expect(privateStatus(who), who.name).toBe(sessions > 0 ? "有次数" : "暂无私教卡");
+    }
+    expect(members.filter((who) => privateStatus(who) === "暂无私教卡").map((who) => who.name))
+      .toEqual(["陈悦", "许晨", "赵清", "何静", "徐璐", "陆雪", "曹琳"]);
+  });
+
+  it("every private-pack order belongs to a member with a private card", () => {
+    const bought = demoOrders.filter((item) => pkg(item.packageId).scope === "private");
+    expect(bought.length).toBeGreaterThan(0);
+    for (const item of bought) expect(privateCards(member(item.memberId)).length, item.orderNo).toBe(1);
+  });
+
+  it("buying a first pack gives the member sessions, and refunding it says 已退款", () => {
+    const before = member("M000129");
+    const bought = grantCard(before, pkg("p6"), opts);
+    expect(privateStatus(bought)).toBe("有次数");
+    expect(bought.privateRemaining).toBe(10);
+    expect(privateStatus(refundCard(bought, bought.cards[0].id, packageProducts, opts))).toBe("已退款");
+  });
+
+  it("sessions held for a booking still count, and 已用完 comes only after the last is used", () => {
+    const owner = { ...member("M000135"), privateRemaining: 0, frozen: 1 };
+    expect(privateStatus(owner)).toBe("有次数");
+    expect(privateStatus({ ...owner, frozen: 0 })).toBe("已用完");
   });
 });

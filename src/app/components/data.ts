@@ -250,6 +250,8 @@ export const members: Member[] = memberSeeds.map((seed) => {
     : undefined;
   const monthlyPurchasedAt = intent === "暂无月卡" ? undefined : (awaitingActivation ? seedToday : seed.joinedAt);
   const monthlyActivatedAt = awaitingActivation || !hasPassIntent ? undefined : seed.joinedAt;
+  // A member with no private sessions, free or held, never bought a private pack, so has no card for one.
+  const hasPrivatePack = seed.privateRemaining > 0 || seed.frozen > 0;
   const base = {
     ...seed,
     expiry,
@@ -264,9 +266,9 @@ export const members: Member[] = memberSeeds.map((seed) => {
     monthlyActivatedAt,
     monthlyFrozen: false,
     monthlyRefunded: false,
-    privatePackageId: "p6",
-    privatePurchasedAt: seed.privateRemaining > 0 || seed.frozen > 0 ? seed.joinedAt : seedToday,
-    privateActivatedAt: seed.privateRemaining > 0 || seed.frozen > 0 ? seed.joinedAt : undefined,
+    privatePackageId: hasPrivatePack ? "p6" : undefined,
+    privatePurchasedAt: hasPrivatePack ? seed.joinedAt : undefined,
+    privateActivatedAt: hasPrivatePack ? seed.joinedAt : undefined,
     privateFrozen: false,
     privateRefunded: false,
     cardActivities: [],
@@ -282,17 +284,17 @@ export const members: Member[] = memberSeeds.map((seed) => {
         refunded: false,
         activities: [],
       }] : []),
-      {
+      ...(hasPrivatePack ? [{
         id: `${seed.id}-private`,
         packageId: "p6",
         remainingSessions: seed.privateRemaining,
         totalSessions: 10,
-        purchasedAt: seed.privateRemaining > 0 || seed.frozen > 0 ? seed.joinedAt : seedToday,
-        activatedAt: seed.privateRemaining > 0 || seed.frozen > 0 ? seed.joinedAt : undefined,
+        purchasedAt: seed.joinedAt,
+        activatedAt: seed.joinedAt,
         frozen: false,
         refunded: false,
         activities: [],
-      },
+      }] : []),
     ],
   };
   const { expiryDays: _omitExpiry, lastClassDays: _omitLastClass, ...withoutOffset } = base as typeof base & { expiryDays?: number; lastClassDays?: number };
