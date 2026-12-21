@@ -21,7 +21,7 @@ import {
 import { addDays, localDate, localDateTime } from "./lib/dates";
 import { computeMonthlyStatus } from "./lib/cardStatus";
 import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoReconRecord, type PayChannel } from "./lib/demoCommerce";
-import { applyBookingStatus, bookingActivity, bookingEligibility, cardForOrder, chargeForBooking, grantCard, lastClassDate, memberActivity, passActivationText, refundCard, withOrderCards, withPassActivation, type BookingEligibility } from "./lib/memberCards";
+import { alreadyBooked, applyBookingStatus, bookingActivity, canBookClass, cardForOrder, chargeForBooking, grantCard, lastClassDate, memberActivity, passActivationText, refundCard, withOrderCards, withPassActivation, type BookingEligibility } from "./lib/memberCards";
 import { holdsSeat, seatsLeft } from "./lib/liveClasses";
 import { classWithTime, orderActivity, profileActivity, withBenefitLog, withPassUse, withSeedHistory } from "./lib/memberLedger";
 
@@ -114,11 +114,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return m;
   }, [sessions]);
   const formatOf = (session?: ClassSession) => templates.find((item) => item.id === session?.classId)?.format ?? "团课";
-  /** Whether a member can book a class: it must have a seat left, and they a card that pays for it. */
-  const canBook = (member: Member, session: ClassSession): BookingEligibility =>
-    seatsLeft(session, templates) <= 0
-      ? { ok: false, reason: "课程已满", benefit: "无", label: "", full: true }
-      : bookingEligibility(member, { date: session.date, format: formatOf(session) }, { packages, reservations });
+  const canBook = (member: Member, session: ClassSession): BookingEligibility => canBookClass(member, session, { templates, packages, reservations });
   /** A class with no seat left takes no further booking, from any page. */
   const isFull = (sessionId: string) => {
     const session = sessions.find((item) => item.id === sessionId);
@@ -330,7 +326,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // 小班课 class pack for a group class.
       const member = members.find((item) => item.id === reservation.memberId);
       const format = formatOf(sessions.find((item) => item.id === reservation.sessionId));
-      if (holdsSeat(reservation.status) && isFull(reservation.sessionId)) return;
+      if (holdsSeat(reservation.status) && (isFull(reservation.sessionId) || alreadyBooked(reservation.memberId, reservation.sessionId, reservations))) return;
       const charge = reservation.benefit === "扣次 1 次" && member ? chargeForBooking(member, packages, format) : undefined;
       const booking = charge ? { ...reservation, cardId: charge.cardId, chargeValue: charge.value } : reservation;
       setReservations((prev) => [booking, ...prev]);
@@ -343,8 +339,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     updateReservationStatus: (id, status) => {
       const target = reservations.find((reservation) => reservation.id === id);
       if (!target || target.status === status) return;
-      // 恢复预约 takes a seat again, so it needs one free.
-      if (!holdsSeat(target.status) && holdsSeat(status) && isFull(target.sessionId)) return;
+      // 恢复预约 takes a seat again, so it needs one free, and the member not booked in the class again since.
+      if (!holdsSeat(target.status) && holdsSeat(status) && (isFull(target.sessionId) || alreadyBooked(target.memberId, target.sessionId, reservations, target.id))) return;
       const next = reservations.map((reservation) => reservation.id === id ? { ...reservation, status } : reservation);
       setMembers((current) => current.map((member) => {
         if (member.id !== target.memberId) return member;

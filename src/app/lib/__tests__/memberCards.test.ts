@@ -4,7 +4,7 @@ import { demoOrders } from "../demoCommerce";
 import { isMonthlyBookable, privateStatus } from "../cardStatus";
 import { addDays, localDate } from "../dates";
 import { atRiskMembers, prepaidBalance, prepaidByMember, recentlyActiveMembers } from "../reportMetrics";
-import { applyBookingStatus, bookingEligibility, cardForOrder, chargeForBooking, grantCard, groupPackFor, lastClassDate, passActivationText, refundCard, withOrderCards, withPassActivation } from "../memberCards";
+import { alreadyBooked, applyBookingStatus, bookingEligibility, canBookClass, cardForOrder, chargeForBooking, grantCard, groupPackFor, lastClassDate, passActivationText, refundCard, withOrderCards, withPassActivation } from "../memberCards";
 import { recognitionOn } from "../recognition";
 
 // Seed members are dated from the real today, so these tests are too.
@@ -367,5 +367,38 @@ describe("私教卡: only members who bought one have one", () => {
     const owner = { ...member("M000135"), privateRemaining: 0, frozen: 1 };
     expect(privateStatus(owner)).toBe("有次数");
     expect(privateStatus({ ...owner, frozen: 0 })).toBe("已用完");
+  });
+});
+
+describe("a member can't be booked into a class twice, or into a full one", () => {
+  const session = (id: string) => classSessions.find((item) => item.id === id)!;
+  const check = (who: Member, id: string, bookings: Reservation[] = reservations) =>
+    canBookClass(who, session(id), { templates: classTemplates, packages: packageProducts, reservations: bookings, today });
+  const linXiao = withOrderCards(members, demoOrders, packageProducts, today).find((item) => item.id === "M000128")!;
+  const s4 = session("s4");
+  const booking = (who: Member, status: Reservation["status"], benefit: Reservation["benefit"] = "月卡权益"): Reservation =>
+    ({ id: `x-${status}`, member: who.name, memberId: who.id, sessionId: s4.id, className: "进阶强化", date: s4.date, time: s4.start, status, benefit, bookedAt: "" });
+
+  it("林晓, with a pass and a class pack, can book a class once but not again from the pack", () => {
+    expect(check(linXiao, "s4")).toMatchObject({ ok: true, benefit: "月卡权益" });
+    // Without this check the pass's one-a-day limit sent the second booking to the class pack.
+    expect(bookingEligibility(linXiao, { date: s4.date, format: "团课" }, { packages: packageProducts, reservations: [booking(linXiao, "已确认")], today }))
+      .toMatchObject({ ok: true, benefit: "扣次 1 次" });
+    expect(check(linXiao, "s4", [booking(linXiao, "已确认")])).toMatchObject({ ok: false, reason: "已预约此课程", otherClass: true });
+  });
+
+  it("a booking checked in or marked 缺席 still holds the seat; a cancelled one doesn't", () => {
+    expect(check(linXiao, "s4", [booking(linXiao, "已签到")]).reason).toBe("已预约此课程");
+    expect(check(linXiao, "s4", [booking(linXiao, "未到")]).reason).toBe("已预约此课程");
+    expect(check(linXiao, "s4", [booking(linXiao, "已取消")]).ok).toBe(true);
+    expect(alreadyBooked(linXiao.id, s4.id, [booking(linXiao, "已确认")], "x-已确认")).toBe(false);
+  });
+
+  it("the seed's own bookings and full classes are refused with the right reason", () => {
+    expect(check(linXiao, "s1")).toMatchObject({ ok: false, reason: "已预约此课程" });
+    expect(check(member("M000137"), "s2")).toMatchObject({ ok: false, reason: "已预约此课程" });
+    expect(check(member("M000142"), "s3")).toMatchObject({ ok: false, reason: "课程已满", otherClass: true });
+    expect(check(member("M000133"), "s4")).toMatchObject({ ok: false, reason: "无有效月卡或课时包" });
+    expect(check(member("M000133"), "s4").otherClass).toBeUndefined();
   });
 });

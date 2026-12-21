@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { X, Trash2, Eye, EyeOff, Users, Plus, Search, CheckCircle2 } from "lucide-react";
 import type { ClassSession, ClassTemplate, Instructor, Member, PackageProduct, Reservation } from "./data";
 import { ROOMS } from "./data";
-import { bookingPackName, type BookingEligibility } from "../lib/memberCards";
+import { alreadyBooked, bookingPackName, type BookingEligibility } from "../lib/memberCards";
 import { useStore } from "../store-context";
 import { MemberCardDrawer } from "./MemberCardDrawer";
 import { DateField } from "./DatePicker";
@@ -239,7 +239,7 @@ const STATUS_ACTIONS: Record<string, { label: string; next: string }[]> = {
   "未到":   [{ label: "补签到", next: "已签到" }, { label: "取消", next: "已取消" }],
 };
 
-/** 签到 from the class's day; 标记缺席 once it has started; 恢复预约 while a seat is free. */
+/** 签到 from the class's day; 标记缺席 once it has started; 恢复预约 while it can take the seat again. */
 const rosterActions = (booking: Pick<Reservation, "date" | "time" | "status">, full: boolean) => {
   const now = localDateTime();
   return (STATUS_ACTIONS[booking.status] ?? []).filter((action) =>
@@ -574,7 +574,7 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
                     <>
                       <div className="fixed inset-0 z-10" onClick={() => setOpenMenu(null)} />
                       <div className="absolute right-0 top-full mt-1 z-20 bg-white border border-stone-200 rounded-lg shadow-lg overflow-hidden min-w-[96px]">
-                        {rosterActions(r, isFull).map((action) => (
+                        {rosterActions(r, isFull || alreadyBooked(r.memberId, sessionId, reservations, r.id)).map((action) => (
                           <button
                             key={action.next}
                             onClick={() => changeStatus(r.id, action.next as Reservation["status"])}
@@ -583,7 +583,7 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
                             {action.label}
                           </button>
                         ))}
-                        {rosterActions(r, isFull).length === 0 && (
+                        {rosterActions(r, isFull || alreadyBooked(r.memberId, sessionId, reservations, r.id)).length === 0 && (
                           <div className="text-xs px-3 py-2 text-stone-400">无可用操作</div>
                         )}
                         {r.status === "已确认" && !canCheckIn(r, localDateTime()) && (

@@ -1,7 +1,7 @@
 import { addDays, daysBetween, localDate, localDateTime } from "./dates";
 import { computeMonthlyStatus, isMonthlyBookable } from "./cardStatus";
-import { holdsSeat } from "./liveClasses";
-import type { CardKind, ClassFormat, Member, MemberActivity, MemberCard, PackageProduct, Reservation } from "../components/data";
+import { holdsSeat, seatsLeft } from "./liveClasses";
+import type { CardKind, ClassFormat, ClassSession, ClassTemplate, Member, MemberActivity, MemberCard, PackageProduct, Reservation } from "../components/data";
 import type { DemoOrder } from "./demoCommerce";
 
 /*
@@ -245,9 +245,32 @@ export type BookingEligibility = {
   label: string;
   /** Why a 小班课 is paid from a class pack although the member has a pass. */
   note?: string;
-  /** The class has no seat left (课程已满): choosing another class helps, buying a card doesn't. */
-  full?: boolean;
+  /**
+   * The class can't take this booking (课程已满, or 已预约此课程): another class would do, a new card
+   * wouldn't, so the forms say 请选择其他课程 rather than 请先办卡.
+   */
+  otherClass?: boolean;
 };
+
+/** Whether the member already holds a seat in the class (booked, checked in or marked 缺席), leaving out one booking. */
+export const alreadyBooked = (memberId: string, sessionId: string, reservations: Array<Pick<Reservation, "id" | "memberId" | "sessionId" | "status">>, except?: string) =>
+  reservations.some((item) => item.id !== except && item.memberId === memberId && item.sessionId === sessionId && holdsSeat(item.status));
+
+/**
+ * Whether a member can book a class, and what it will use: the class must have a seat left and not
+ * already hold one of theirs, and they need a card that pays for it (bookingEligibility).
+ */
+export function canBookClass(
+  member: Member,
+  session: Pick<ClassSession, "id" | "classId" | "date" | "booked">,
+  { templates, packages, reservations, today = localDate() }: { templates: Pick<ClassTemplate, "id" | "capacity" | "format">[]; packages: PackageProduct[]; reservations: Reservation[]; today?: string },
+): BookingEligibility {
+  const refuse = (reason: string): BookingEligibility => ({ ok: false, reason, benefit: "无", label: "", otherClass: true });
+  if (alreadyBooked(member.id, session.id, reservations)) return refuse("已预约此课程");
+  if (seatsLeft(session, templates) <= 0) return refuse("课程已满");
+  const format = templates.find((template) => template.id === session.classId)?.format ?? "团课";
+  return bookingEligibility(member, { date: session.date, format }, { packages, reservations, today });
+}
 
 /**
  * Whether a member can book a class, and what pays for it. A 私教 session comes out of the private
