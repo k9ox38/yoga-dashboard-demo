@@ -40,6 +40,11 @@ export function daysUntil(dateStr: string, from: string = localDate()): number {
 }
 
 /** Format local datetime for demo records without UTC shift. */
+/** Local date and time to the minute, YYYY-MM-DD HH:MM: how bookings and activity logs record when something was done. */
+export function localMinute(date: Date = new Date()): string {
+  return localDateTime(date).slice(0, 16);
+}
+
 export function localDateTime(date: Date = new Date()): string {
   const day = localDate(date);
   const hh = String(date.getHours()).padStart(2, "0");

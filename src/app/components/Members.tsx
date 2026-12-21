@@ -20,7 +20,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
 import type { ClassSession, ClassTemplate, Member, Reservation } from "./data";
-import { localDate, localDateTime } from "../lib/dates";
+import { localDate, localDateTime, localMinute } from "../lib/dates";
 import { computeMonthlyStatus, privateStatus } from "../lib/cardStatus";
 import { bookingPackName, openGroupPacks, type BookingEligibility } from "../lib/memberCards";
 import { FIRST_CLASS_NUDGE_DAYS, awaitingFirstClass, firstClassWhen, type AwaitingMember } from "../lib/reportMetrics";
@@ -320,7 +320,7 @@ export function Members() {
     if (!member) return;
     const eligibility = canBook(member, session);
     if (!eligibility.ok) return;
-    const reservation: Reservation = { id: crypto.randomUUID(), member: member.name, memberId, sessionId, className: template?.name ?? "课程", date: session.date, time: session.start, status: "已确认", benefit: eligibility.benefit, bookedAt: new Date().toLocaleString("zh-CN", { hour12: false }) };
+    const reservation: Reservation = { id: crypto.randomUUID(), member: member.name, memberId, sessionId, className: template?.name ?? "课程", date: session.date, time: session.start, status: "已确认", benefit: eligibility.benefit, bookedAt: localMinute() };
     storeAddReservation(reservation);
     setDrawer(null);
     setNotice(member.monthlyStatus === "待激活" && eligibility.benefit === "月卡权益" && !awaiting.get(memberId)?.firstClass

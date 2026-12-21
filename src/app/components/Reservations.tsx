@@ -5,7 +5,7 @@ import { useStore } from "../store-context";
 import { MemberCardDrawer } from "./MemberCardDrawer";
 import { DateRangePicker } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
-import { localDateTime } from "../lib/dates";
+import { localDateTime, localMinute } from "../lib/dates";
 import { canCheckIn, canMarkAbsent, seatsLeft, sessionsToBook } from "../lib/liveClasses";
 import { alreadyBooked, bookingPackName, withPassActivation } from "../lib/memberCards";
 
@@ -75,7 +75,7 @@ export function Reservations() {
     const passStarts = !before && after?.monthlyActivatedAt ? `，月卡已激活，有效期至 ${after.expiry}` : "";
     updateReservationStatus(id, status);
     const action = status === "已取消" ? "管理员取消预约" : status === "未到" ? "管理员标记缺席" : late ? "管理员补签到" : "管理员签到";
-    setAudit((previous) => ({ ...previous, [id]: `${action} · ${new Date().toLocaleString("zh-CN", { hour12: false })}` }));
+    setAudit((previous) => ({ ...previous, [id]: `${action} · ${localMinute()}` }));
     setCancelId(null);
     const charged = booking?.benefit === "扣次 1 次";
     setNotice(status === "已取消"
@@ -101,7 +101,7 @@ export function Reservations() {
       return;
     }
     const template = templates.find((item) => item.id === session.classId);
-    addReservation({ id: crypto.randomUUID(), member: member.name, memberId, sessionId, className: template?.name ?? "课程", date: session.date, time: session.start, status: "已确认", benefit: eligibility.benefit, bookedAt: new Date().toLocaleString("zh-CN", { hour12: false }) });
+    addReservation({ id: crypto.randomUUID(), member: member.name, memberId, sessionId, className: template?.name ?? "课程", date: session.date, time: session.start, status: "已确认", benefit: eligibility.benefit, bookedAt: localMinute() });
     setDrawer(null);
     setDraft(initialFilters);
     setFilters(initialFilters);

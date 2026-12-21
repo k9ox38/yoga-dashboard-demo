@@ -11,7 +11,7 @@ import { TimeField } from "./TimeField";
 import { DifficultyInput } from "./Difficulty";
 import { durationMinutes, formatDuration, shiftEnd } from "../lib/time";
 import { DEFAULT_DIFFICULTY, difficultyLabel } from "../lib/difficulty";
-import { localDateTime } from "../lib/dates";
+import { localDateTime, localMinute } from "../lib/dates";
 import { canCheckIn, canMarkAbsent } from "../lib/liveClasses";
 
 function makeEmpty(): ClassSession {
@@ -497,7 +497,7 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
     const eligibility = canBook(member, currentSession);
     if (!eligibility.ok) return;
     const id = crypto.randomUUID();
-    addReservation({ id, memberId: member.id, member: member.name, sessionId, className: sessionMeta.className, date: sessionMeta.date, time: sessionMeta.start, status: "已确认", benefit: eligibility.benefit, bookedAt: new Date().toLocaleString("zh-CN", { hour12: false }) });
+    addReservation({ id, memberId: member.id, member: member.name, sessionId, className: sessionMeta.className, date: sessionMeta.date, time: sessionMeta.start, status: "已确认", benefit: eligibility.benefit, bookedAt: localMinute() });
     setRecentAddedIds((previous) => [...previous, id]);
   };
 

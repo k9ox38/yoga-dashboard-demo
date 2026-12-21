@@ -18,7 +18,7 @@ import {
   type PackageProduct,
   type Reservation,
 } from "./components/data";
-import { addDays, localDate, localDateTime } from "./lib/dates";
+import { addDays, localDate, localDateTime, localMinute } from "./lib/dates";
 import { computeMonthlyStatus } from "./lib/cardStatus";
 import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoReconRecord, type PayChannel } from "./lib/demoCommerce";
 import { alreadyBooked, applyBookingStatus, bookingActivity, canBookClass, cardForOrder, currentPassCard, chargeForBooking, grantCard, lastClassDate, memberActivity, passActivationText, refundCard, withOrderCards, withPassActivation, type BookingEligibility } from "./lib/memberCards";
@@ -99,7 +99,7 @@ const createActivity = (activity: Omit<MemberActivity, "id" | "time">): MemberAc
 const ORDER_ACTOR = "管理员 · 订单管理";
 const createInstructorActivity = (description: string): InstructorActivity => ({
   id: crypto.randomUUID(),
-  time: new Date().toLocaleString("zh-CN", { hour12: false }),
+  time: localMinute(),
   description,
   actor: "管理员",
 });
@@ -344,7 +344,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const product = packages.find((item) => item.id === card.packageId);
         const next = {
           ...member,
-          cards: member.cards.map((item) => item.id === cardId ? { ...item, expireAt, activities: [{ id: crypto.randomUUID(), cardKind: product?.type === "pass" ? "monthly" : "private" as CardKind, time: new Date().toLocaleString("zh-CN", { hour12: false }), description: `延期 ${days} 天，至 ${expireAt}`, actor: "管理员" }, ...item.activities] } : item),
+          cards: member.cards.map((item) => item.id === cardId ? { ...item, expireAt, activities: [{ id: crypto.randomUUID(), cardKind: product?.type === "pass" ? "monthly" : "private" as CardKind, time: localDateTime(), description: `延期 ${days} 天，至 ${expireAt}`, actor: "管理员" }, ...item.activities] } : item),
           expiry: product?.type === "pass" && member.monthlyPackageId === product.id ? expireAt : member.expiry,
           activities: [createActivity({ description: `卡包延期 ${days} 天：${product?.name ?? "套餐"}`, actor: "管理员", ref: cardId }), ...member.activities],
         };
@@ -359,7 +359,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const frozen = !card.frozen;
         return withBenefitLog(member, {
           ...member,
-          cards: member.cards.map((item) => item.id === cardId ? { ...item, frozen, activities: [{ id: crypto.randomUUID(), cardKind: product?.type === "pass" ? "monthly" : "private" as CardKind, time: new Date().toLocaleString("zh-CN", { hour12: false }), description: frozen ? "冻结卡包" : "解冻卡包", actor: "管理员" }, ...item.activities] } : item),
+          cards: member.cards.map((item) => item.id === cardId ? { ...item, frozen, activities: [{ id: crypto.randomUUID(), cardKind: product?.type === "pass" ? "monthly" : "private" as CardKind, time: localDateTime(), description: frozen ? "冻结卡包" : "解冻卡包", actor: "管理员" }, ...item.activities] } : item),
           monthlyFrozen: product?.type === "pass" && member.monthlyPackageId === product.id ? frozen : member.monthlyFrozen,
           privateFrozen: product?.scope === "private" && member.privatePackageId === product.id ? frozen : member.privateFrozen,
           activities: [createActivity({ description: `${frozen ? "冻结" : "解冻"}卡包：${product?.name ?? "套餐"}`, actor: "管理员", ref: cardId }), ...member.activities],
@@ -376,7 +376,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const actualDelta = remainingSessions - before;
         return withBenefitLog(member, {
           ...member,
-          cards: member.cards.map((item) => item.id === cardId ? { ...item, remainingSessions, activities: [{ id: crypto.randomUUID(), cardKind: "private", time: new Date().toLocaleString("zh-CN", { hour12: false }), description: `调整次数 ${actualDelta >= 0 ? "+" : ""}${actualDelta}：${reason}`, actor: "管理员" }, ...item.activities] } : item),
+          cards: member.cards.map((item) => item.id === cardId ? { ...item, remainingSessions, activities: [{ id: crypto.randomUUID(), cardKind: "private", time: localDateTime(), description: `调整次数 ${actualDelta >= 0 ? "+" : ""}${actualDelta}：${reason}`, actor: "管理员" }, ...item.activities] } : item),
           privateRemaining: product?.scope === "private" && member.privatePackageId === product.id ? Math.max(0, member.privateRemaining + actualDelta) : member.privateRemaining,
           activities: [createActivity({ description: `调整卡包次数 ${actualDelta >= 0 ? "+" : ""}${actualDelta}：${reason}`, actor: "管理员", ref: cardId }), ...member.activities],
         }, packages);

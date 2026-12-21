@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, addDaysFromToday, daysUntil, localDate, parseLocalDate } from "../dates";
+import { addDays, addDaysFromToday, daysUntil, localDate, localMinute, parseLocalDate } from "../dates";
 
 describe("local calendar dates", () => {
   it("formats local date without UTC shift near midnight Asia/Kuala_Lumpur", () => {
@@ -41,5 +41,17 @@ describe("local calendar dates", () => {
     expect(daysUntil("2026-11-17", "2026-11-17")).toBe(0);
     expect(daysUntil("2026-11-16", "2026-11-17")).toBe(-1);
     expect(daysUntil("2026-11-18", "2026-11-17")).toBe(1);
+  });
+});
+
+describe("times recorded to the minute", () => {
+  it("read YYYY-MM-DD HH:MM in local time, like the sample bookings", () => {
+    expect(localMinute(new Date(2026, 11, 21, 8, 5, 59))).toBe("2026-12-21 08:05");
+    expect(localMinute(new Date(2027, 0, 3, 23, 59, 0))).toBe("2027-01-03 23:59");
+  });
+
+  it("sort in time order as text, as the logs and booking lists do", () => {
+    const times = [new Date(2026, 11, 21, 9, 0), new Date(2026, 11, 3, 18, 30), new Date(2026, 11, 21, 10, 0)].map((date) => localMinute(date));
+    expect([...times].sort()).toEqual(["2026-12-03 18:30", "2026-12-21 09:00", "2026-12-21 10:00"]);
   });
 });
