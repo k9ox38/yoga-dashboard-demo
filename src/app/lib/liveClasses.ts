@@ -67,6 +67,22 @@ export const seatsLeft = (session: Pick<ClassSession, "classId" | "booked">, tem
   return capacity == null ? Infinity : Math.max(0, capacity - session.booked);
 };
 
+/**
+ * 预约管理's order: today's classes first, then the days ahead, soonest first, then earlier days,
+ * latest first. Within a class, bookings holding a seat come before cancelled ones, then the order
+ * they were made in.
+ */
+export function byClassTime(today: string) {
+  const when = (booking: Pick<Reservation, "date" | "time">) => `${booking.date} ${booking.time}`;
+  const part = (booking: Pick<Reservation, "date">) => (booking.date === today ? 0 : booking.date > today ? 1 : 2);
+  return (a: Pick<Reservation, "date" | "time" | "sessionId" | "status" | "bookedAt">, b: Pick<Reservation, "date" | "time" | "sessionId" | "status" | "bookedAt">) =>
+    part(a) - part(b)
+    || (part(a) === 2 ? when(b).localeCompare(when(a)) : when(a).localeCompare(when(b)))
+    || a.sessionId.localeCompare(b.sessionId)
+    || Number(a.status === "已取消") - Number(b.status === "已取消")
+    || a.bookedAt.localeCompare(b.bookedAt);
+}
+
 /** Classes a booking can still be made for: shown to members and not started yet, soonest first. */
 export const sessionsToBook = (sessions: ClassSession[], now: string) => sessions
   .filter((session) => session.isVisible && !hasStarted(session, now))

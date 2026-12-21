@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, instructors, packageProducts, reservations, type ClassSession, type Reservation } from "../../components/data";
 import { addDays, localDate } from "../dates";
-import { canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
+import { byClassTime, canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
 import { ALL_COACHES, coachRows, createSampleModel, type ReportFilter } from "../reportSamples";
 
 // Seed sessions and bookings are dated from the real today, so these tests are too.
@@ -171,5 +171,34 @@ describe("seats a class has left", () => {
   it("finds the booked one-to-one class full in the seed, and no group class", () => {
     const full = classSessions.filter((session) => seatsLeft(session, classTemplates) === 0).map((session) => session.id);
     expect(full).toEqual(["s11"]);
+  });
+});
+
+describe("预约管理's order", () => {
+  const today = "2026-12-21";
+  const booking = (id: string, date: string, time: string, extra: Partial<Reservation> = {}) =>
+    ({ id, date, time, sessionId: `${date}-${time}`, status: "已确认" as Reservation["status"], bookedAt: "2026-12-20 10:00", ...extra });
+  const order = (list: ReturnType<typeof booking>[]) => [...list].sort(byClassTime(today)).map((item) => item.id);
+
+  it("today first, then the days ahead soonest first, then earlier days latest first", () => {
+    expect(order([
+      booking("past-old", "2026-12-18", "10:00"), booking("next-week", "2026-12-28", "09:00"), booking("today-late", today, "18:30"),
+      booking("tomorrow", "2026-12-22", "06:30"), booking("today-early", today, "07:00"), booking("yesterday", "2026-12-20", "20:00"),
+    ])).toEqual(["today-early", "today-late", "tomorrow", "next-week", "yesterday", "past-old"]);
+  });
+
+  it("within a class, seat holders before cancellations, then in the order they were booked", () => {
+    expect(order([
+      booking("cancelled", today, "07:00", { status: "已取消", bookedAt: "2026-12-19 08:00" }),
+      booking("late", today, "07:00", { bookedAt: "2026-12-20 21:00" }),
+      booking("early", today, "07:00", { status: "未到", bookedAt: "2026-12-19 09:00" }),
+    ])).toEqual(["early", "late", "cancelled"]);
+  });
+
+  it("puts the seed's bookings in class order", () => {
+    const sorted = [...reservations].sort(byClassTime(localDate()));
+    const days = sorted.map((item) => item.date);
+    expect(days).toEqual([...days].sort());
+    expect(sorted[0]).toMatchObject({ sessionId: "s1", status: "已确认" });
   });
 });
