@@ -76,6 +76,7 @@ const objBadge: Record<ObjectType, string> = {
   "套餐":  "bg-fuchsia-50 text-fuchsia-700",
   "订单":  "bg-amber-50 text-amber-700",
   "通知":  "bg-blue-50 text-blue-700",
+  "报表":  "bg-orange-50 text-orange-700",
   "系统配置": "bg-stone-100 text-stone-600",
 };
 

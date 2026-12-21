@@ -26,6 +26,7 @@ import { holdsSeat, seatsLeft } from "./lib/liveClasses";
 import { classWithTime, orderActivity, profileActivity, withBenefitLog, withPassUse, withSeedHistory } from "./lib/memberLedger";
 import { changedFields, type AuditAction, type AuditEntry, type AuditObject } from "./lib/auditLog";
 import { DEMO_ACCOUNT, readSession } from "./lib/auth";
+import { buildSeedNotices, type Notif } from "./components/Notifications";
 
 /** Each member's 最近上课 before any booking in this session was checked in. */
 const seedLastClass = new Map(seedMembers.map((member) => [member.id, member.lastClass]));
@@ -90,6 +91,17 @@ export type Store = {
   auditLog: AuditEntry[];
   /** When this visit began: 审计日志 marks what was done since as 本次. */
   sessionStartedAt: string;
+  /** Logs something done outside the store in 审计日志: signing in or out, an export. */
+  recordAudit: (entry: Pick<AuditEntry, "actionType" | "objectType" | "objectId" | "description"> & Partial<Pick<AuditEntry, "before" | "after" | "operator" | "operatorRole">>) => void;
+  /** 通知公告's notices, kept here so they outlast a visit to the page. */
+  notices: Notif[];
+  /** Adds a notice, or saves an edited one. */
+  saveNotice: (notice: Notif) => void;
+  publishNotice: (id: string) => void;
+  archiveNotice: (id: string) => void;
+  /** Seconds between notices on the home banner. */
+  bannerInterval: number;
+  setBannerInterval: (seconds: number) => void;
 };
 
 /** Payment options on 办理购卡, as order channels. */
@@ -116,11 +128,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
   const [sessionStartedAt] = useState(() => localDateTime());
 
-  /** Logs a change to a course, 排课, coach or package in 审计日志, as done by the signed-in admin. */
-  const audit = (actionType: AuditAction, objectType: AuditObject, objectId: string, description: string, change?: Pick<AuditEntry, "before" | "after">) => {
+  const [notices, setNotices] = useState<Notif[]>(() => buildSeedNotices());
+  const [bannerInterval, setBannerIntervalState] = useState(4);
+
+  /** Logs a change that isn't about one member in 审计日志, as done by the signed-in admin unless another operator is named. */
+  const audit = (actionType: AuditAction, objectType: AuditObject, objectId: string, description: string, change?: Pick<AuditEntry, "before" | "after">, by?: Pick<AuditEntry, "operator" | "operatorRole">) => {
     const admin = readSession() ?? DEMO_ACCOUNT;
-    setAuditLog((prev) => [{ id: `LIVE-${crypto.randomUUID().slice(0, 8)}`, actionType, objectType, objectId, description, operator: admin.name, operatorRole: admin.role, timestamp: localDateTime(), ...change }, ...prev]);
+    setAuditLog((prev) => [{ id: `LIVE-${crypto.randomUUID().slice(0, 8)}`, actionType, objectType, objectId, description, operator: by?.operator ?? admin.name, operatorRole: by?.operatorRole ?? admin.role, timestamp: localDateTime(), ...change }, ...prev]);
   };
+  const changeNotice = (id: string, changes: Partial<Notif>) => setNotices((prev) => prev.map((item) => item.id === id ? { ...item, ...changes } : item));
   const sessionLabel = (s: ClassSession) => `${templates.find((template) => template.id === s.classId)?.name ?? "课程"} · ${s.date.slice(5)} ${s.start}`;
 
   const sessionCounts = useMemo(() => {
@@ -166,6 +182,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     reconRecords,
     auditLog,
     sessionStartedAt,
+    recordAudit: ({ actionType, objectType, objectId, description, before, after, operator, operatorRole }) =>
+      audit(actionType, objectType, objectId, description, { ...(before ? { before } : {}), ...(after ? { after } : {}) }, operator ? { operator, operatorRole: operatorRole ?? "" } : undefined),
+    notices,
+    saveNotice: (notice) => {
+      const before = notices.find((item) => item.id === notice.id);
+      setNotices((prev) => before ? prev.map((item) => item.id === notice.id ? notice : item) : [notice, ...prev]);
+      if (!before) {
+        audit("创建", "通知", notice.id, `新增通知「${notice.title}」`, { after: { title: notice.title, status: notice.status, priority: notice.priority, displayPosition: notice.displayPosition } });
+        return;
+      }
+      const change = changedFields(before, notice, { title: "title", content: "content", status: "status", priority: "priority", displayPosition: "displayPosition", displayStart: "displayStart", displayEnd: "displayEnd", linkType: "linkType", linkUrl: "linkUrl" });
+      if (change) audit("更新", "通知", notice.id, `编辑通知「${notice.title}」`, change);
+    },
+    publishNotice: (id) => {
+      const notice = notices.find((item) => item.id === id);
+      if (!notice) return;
+      const stamp = localMinute();
+      changeNotice(id, { status: "已发布", publishedAt: stamp, updatedAt: stamp });
+      audit("发布", "通知", id, `发布通知「${notice.title}」`, { before: { status: notice.status }, after: { status: "已发布" } });
+    },
+    archiveNotice: (id) => {
+      const notice = notices.find((item) => item.id === id);
+      if (!notice) return;
+      changeNotice(id, { status: "已归档", updatedAt: localMinute() });
+      audit("归档", "通知", id, `归档通知「${notice.title}」`, { before: { status: notice.status }, after: { status: "已归档" } });
+    },
+    bannerInterval,
+    setBannerInterval: (seconds) => {
+      const next = Math.min(30, Math.max(1, seconds));
+      if (next === bannerInterval) return;
+      setBannerIntervalState(next);
+      audit("更新", "系统配置", "CFG-interval", `更新首页通知条轮播间隔：${bannerInterval} 秒 → ${next} 秒`, { before: { key: "carousel_interval_ms", value: String(bannerInterval * 1000) }, after: { key: "carousel_interval_ms", value: String(next * 1000) } });
+    },
     addOrder: (order) => {
       setOrders((prev) => [order, ...prev]);
       if (order.status === "已支付") grantOrderCard(order);

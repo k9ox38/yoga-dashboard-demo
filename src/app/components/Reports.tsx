@@ -52,7 +52,7 @@ function filterScope(tab: TabId, filter: ReportFilter): string[] {
 }
 
 export function Reports() {
-  const { members, packages, sessions, templates, instructors, reservations, orders, reconRecords, addMemberActivity } = useStore();
+  const { members, packages, sessions, templates, instructors, reservations, orders, reconRecords, addMemberActivity, recordAudit } = useStore();
   const navigate = useNavigate();
   const [tab, setTab] = useState<TabId>("overview");
   const [period, setPeriod] = useState<PeriodPreset>("上月");
@@ -215,6 +215,7 @@ export function Reports() {
       [],
       ...rows,
     ]);
+    recordAudit({ actionType: "导出", objectType: "报表", objectId: `REPORT-${tab}`, description: `导出数据报表「${label}」（${win.current.start} 至 ${win.current.end}），共 ${rows.length} 行明细` });
   };
 
   return (

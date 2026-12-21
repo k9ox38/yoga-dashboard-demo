@@ -7,10 +7,10 @@ import type { Member, MemberActivity } from "../components/data";
  */
 
 export type AuditAction = "创建" | "更新" | "删除" | "发布" | "归档" | "登录" | "导出" | "审核通过" | "审核拒绝";
-export type AuditObject = "会员" | "卡包" | "教练" | "课程" | "排课" | "预约" | "套餐" | "订单" | "通知" | "系统配置";
+export type AuditObject = "会员" | "卡包" | "教练" | "课程" | "排课" | "预约" | "套餐" | "订单" | "通知" | "报表" | "系统配置";
 
 export const AUDIT_ACTIONS: AuditAction[] = ["创建", "更新", "删除", "发布", "归档", "登录", "导出", "审核通过", "审核拒绝"];
-export const AUDIT_OBJECTS: AuditObject[] = ["会员", "卡包", "教练", "课程", "排课", "预约", "套餐", "订单", "通知", "系统配置"];
+export const AUDIT_OBJECTS: AuditObject[] = ["会员", "卡包", "教练", "课程", "排课", "预约", "套餐", "订单", "通知", "报表", "系统配置"];
 
 export type AuditEntry = {
   id: string;

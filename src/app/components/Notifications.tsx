@@ -3,6 +3,7 @@ import { Search, RefreshCw, Plus, Edit3, Eye, X, Info, Send, Archive } from "luc
 import { addDaysFromToday, localDate, localDateTime, parseLocalDate, shiftLocalDateTime } from "../lib/dates";
 import { DateField } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
+import { useStore } from "../store-context";
 
 /* ─── Types ──────────────────────────────────────── */
 
@@ -140,11 +141,11 @@ const priorityBadge: Record<Priority, string> = {
 /* ─── Main component ─────────────────────────────── */
 
 export function Notifications() {
-  const [notifs, setNotifs]     = useState<Notif[]>(() => buildSeedNotices());
+  // Notices live in the store, so a new or published one is still there after leaving the page, and each change is in 审计日志.
+  const { notices: notifs, saveNotice, publishNotice, archiveNotice, bannerInterval, setBannerInterval } = useStore();
   const [modal, setModal]       = useState<ModalState>({ kind: "none" });
   const [search, setSearch]     = useState("");
   const [fStatus, setFStatus]   = useState<"" | NotifStatus>("");
-  const [bannerInterval, setBannerInterval] = useState(4);
   const [justSaved, setJustSaved] = useState(false);
   const todayKey = localDate();
 
@@ -155,22 +156,20 @@ export function Notifications() {
   }), [notifs, search, fStatus]);
 
   /* Mutations */
-  const upsert = (n: Notif) =>
-    setNotifs(prev => prev.some(x => x.id === n.id) ? prev.map(x => x.id === n.id ? n : x) : [n, ...prev]);
+  const upsert = saveNotice;
 
   const publish = (n: Notif) => {
-    const stamp = nowStamp();
-    upsert({ ...n, status: "已发布", publishedAt: stamp, updatedAt: stamp });
+    publishNotice(n.id);
     setModal({ kind: "none" });
   };
 
   const archive = (n: Notif) => {
-    upsert({ ...n, status: "已归档", updatedAt: nowStamp() });
+    archiveNotice(n.id);
     setModal({ kind: "none" });
   };
 
   const changeInterval = (next: number) => {
-    setBannerInterval(Math.min(30, Math.max(1, next)));
+    setBannerInterval(next);
     setJustSaved(true);
     setTimeout(() => setJustSaved(false), 2000);
   };
@@ -193,8 +192,8 @@ export function Notifications() {
           {(["草稿","已发布","已归档"] as NotifStatus[]).map(s => <option key={s}>{s}</option>)}
         </Sel>
         <div className="flex-1" />
-        <button onClick={() => { setNotifs(buildSeedNotices()); setSearch(""); setFStatus(""); }} className="h-9 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-600 flex items-center gap-1.5">
-          <RefreshCw className="w-3.5 h-3.5" /> 刷新
+        <button onClick={() => { setSearch(""); setFStatus(""); }} className="h-9 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-600 flex items-center gap-1.5">
+          <RefreshCw className="w-3.5 h-3.5" /> 重置
         </button>
         <button onClick={() => setModal({ kind: "edit", notif: null })} className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm flex items-center gap-1.5">
           <Plus className="w-4 h-4" /> 新增通知

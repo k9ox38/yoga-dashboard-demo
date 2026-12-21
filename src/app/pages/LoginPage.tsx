@@ -3,6 +3,7 @@ import { Navigate, useLocation, useNavigate } from "react-router";
 import { AlertCircle, CalendarCheck, Eye, EyeOff, Loader2, Lock, ReceiptText, User, Users } from "lucide-react";
 import { BrandMark } from "../components/BrandMark";
 import { DEMO_ACCOUNT, REMEMBER_DAYS, readSession, signIn } from "../lib/auth";
+import { useStore } from "../store-context";
 
 const FEATURES = [
   { icon: CalendarCheck, title: "排课与预约", text: "按周排课、代学员预约，到课与取消一目了然。" },
@@ -18,6 +19,8 @@ const inputOk = "border-stone-200 focus:border-emerald-500 focus:ring-emerald-50
 const inputBad = "border-rose-300 focus:border-rose-400 focus:ring-rose-500/20";
 
 export function LoginPage() {
+  // Sign-ins, failed ones included, go to 审计日志.
+  const { recordAudit } = useStore();
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from;
@@ -56,9 +59,11 @@ export function LoginPage() {
     timer.current = window.setTimeout(() => {
       const result = signIn(username, password, remember);
       if (result.ok) {
+        recordAudit({ actionType: "登录", objectType: "系统配置", objectId: "SYS", description: "管理员登录系统" });
         navigate(target, { replace: true });
         return;
       }
+      recordAudit({ actionType: "登录", objectType: "系统配置", objectId: "SYS", description: `登录失败：${result.error}（用户名「${username.trim()}」）`, operator: username.trim(), operatorRole: "未登录" });
       setPassword("");
       fail({ field: result.field, message: result.error === "用户名或密码错误" ? "用户名或密码错误，请重新输入" : result.error });
     }, 600);

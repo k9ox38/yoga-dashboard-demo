@@ -1,6 +1,7 @@
 import { LogOut } from "lucide-react";
 import { useNavigate } from "react-router";
 import { signOut } from "../lib/auth";
+import { useStore } from "../store-context";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -15,7 +16,9 @@ import {
 /** Asks before signing out, then clears the session and shows the signed-out page. */
 export function LogoutDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate();
+  const { recordAudit } = useStore();
   const confirm = () => {
+    recordAudit({ actionType: "登录", objectType: "系统配置", objectId: "SYS", description: "管理员退出登录" });
     const previous = signOut();
     navigate("/logout", { replace: true, state: { signedInAt: previous?.signedInAt } });
   };

@@ -5,6 +5,7 @@ import { renderScheduleImage } from "../lib/renderScheduleImage";
 import { scheduleImageFilename, type ScheduleImageWeek } from "../lib/scheduleImage";
 import { localDateTime } from "../lib/dates";
 import { downloadBlob } from "../lib/download";
+import { useStore } from "../store-context";
 
 type Image = { blob: Blob; url: string };
 
@@ -12,6 +13,7 @@ type Image = { blob: Blob; url: string };
 export function ScheduleExportDialog({ open, onOpenChange, week }: { open: boolean; onOpenChange: (open: boolean) => void; week: ScheduleImageWeek }) {
   const [image, setImage] = useState<Image | null>(null);
   const [failed, setFailed] = useState(false);
+  const { recordAudit } = useStore();
 
   useEffect(() => {
     if (!open) return;
@@ -35,6 +37,7 @@ export function ScheduleExportDialog({ open, onOpenChange, week }: { open: boole
   const save = () => {
     if (!image) return;
     downloadBlob(scheduleImageFilename(week), image.blob);
+    recordAudit({ actionType: "导出", objectType: "排课", objectId: `WEEK-${week.from}`, description: `导出课程表图片（${week.from} 至 ${week.to}，${week.total} 节课）` });
     onOpenChange(false);
   };
 
