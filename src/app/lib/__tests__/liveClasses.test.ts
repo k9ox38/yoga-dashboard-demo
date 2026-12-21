@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, instructors, packageProducts, reservations, type ClassSession, type Reservation } from "../../components/data";
 import { addDays, localDate } from "../dates";
-import { canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, sessionsToBook } from "../liveClasses";
+import { canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
 import { ALL_COACHES, coachRows, createSampleModel, type ReportFilter } from "../reportSamples";
 
 // Seed sessions and bookings are dated from the real today, so these tests are too.
@@ -155,5 +155,20 @@ describe("the report model takes today's classes from the store", () => {
     expect(row).toMatchObject({ classId: "t2", coach: "谭美", sessions: 1, attended: 7, classesPerWeek: 1 });
     expect(model.figures(untilYesterday).slots.some((slot) => slot.time === "11:00")).toBe(false);
     expect(model.figures(todayOnly, { type: "全部", coach: "陈丽" }).slots.some((slot) => slot.time === "11:00")).toBe(false);
+  });
+});
+
+describe("seats a class has left", () => {
+  const templates = [{ id: "t", capacity: 18 }];
+  it("is the course's capacity less every seat taken, never below none", () => {
+    expect(seatsLeft({ classId: "t", booked: 12 }, templates)).toBe(6);
+    expect(seatsLeft({ classId: "t", booked: 18 }, templates)).toBe(0);
+    expect(seatsLeft({ classId: "t", booked: 20 }, templates)).toBe(0);
+    expect(seatsLeft({ classId: "unknown", booked: 99 }, templates)).toBe(Infinity);
+  });
+
+  it("finds today's full 深度放松 and the booked one-to-one class full in the seed", () => {
+    const full = classSessions.filter((session) => seatsLeft(session, classTemplates) === 0).map((session) => session.id);
+    expect(full).toEqual(expect.arrayContaining(["s3", "s11"]));
   });
 });

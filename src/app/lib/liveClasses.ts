@@ -58,6 +58,15 @@ export const holdsSeat = (status: Reservation["status"]) => ACTIVE.includes(stat
 /** `now` is "YYYY-MM-DD HH:MM" (seconds are ignored). */
 const hasStarted = (session: ClassSession, now: string) => `${session.date} ${session.start}` <= now.slice(0, 16);
 
+/**
+ * Seats a class has left: its course's capacity less 排课's 已约, which counts every seat taken
+ * (the bookings named on the roster and the rest). Unlimited when the course isn't known.
+ */
+export const seatsLeft = (session: Pick<ClassSession, "classId" | "booked">, templates: Pick<ClassTemplate, "id" | "capacity">[]) => {
+  const capacity = templates.find((template) => template.id === session.classId)?.capacity;
+  return capacity == null ? Infinity : Math.max(0, capacity - session.booked);
+};
+
 /** Classes a booking can still be made for: shown to members and not started yet, soonest first. */
 export const sessionsToBook = (sessions: ClassSession[], now: string) => sessions
   .filter((session) => session.isVisible && !hasStarted(session, now))

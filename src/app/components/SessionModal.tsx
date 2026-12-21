@@ -239,11 +239,11 @@ const STATUS_ACTIONS: Record<string, { label: string; next: string }[]> = {
   "未到":   [{ label: "补签到", next: "已签到" }, { label: "取消", next: "已取消" }],
 };
 
-/** 签到 from the class's day; 标记缺席 once it has started. */
-const rosterActions = (booking: Pick<Reservation, "date" | "time" | "status">) => {
+/** 签到 from the class's day; 标记缺席 once it has started; 恢复预约 while a seat is free. */
+const rosterActions = (booking: Pick<Reservation, "date" | "time" | "status">, full: boolean) => {
   const now = localDateTime();
   return (STATUS_ACTIONS[booking.status] ?? []).filter((action) =>
-    action.next === "已签到" ? canCheckIn(booking, now) : action.next === "未到" ? canMarkAbsent(booking, now) : true);
+    action.next === "已签到" ? canCheckIn(booking, now) : action.next === "未到" ? canMarkAbsent(booking, now) : booking.status === "已取消" ? !full : true);
 };
 
 /* ─── Proxy Booking Modal ─── */
@@ -487,8 +487,10 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
   const bookedMemberIds = new Set(rows.filter((r) => r.status !== "已取消").map((r) => r.memberId));
   const availableMembers = members.filter((m) => !bookedMemberIds.has(m.id));
   const activeCount = rows.filter((r) => r.status !== "已取消").length;
-  const isFull = capacity != null && activeCount >= capacity;
   const currentSession = sessions.find((session) => session.id === sessionId);
+  // 已约 counts every seat taken, as on 排课; the roster names only some of them.
+  const bookedCount = currentSession?.booked ?? activeCount;
+  const isFull = capacity != null && bookedCount >= capacity;
 
   const handleConfirmProxy = (member: Member, _note: string) => {
     if (!sessionMeta || !currentSession) return;
@@ -508,7 +510,7 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
           onConfirm={handleConfirmProxy}
           availableMembers={availableMembers}
           getEligibility={(member) => currentSession ? canBook(member, currentSession) : { ok: false, reason: "排课尚未保存", benefit: "无", label: "" }}
-          session={{ ...sessionMeta, capacity: capacity ?? 999, bookedCount: activeCount }}
+          session={{ ...sessionMeta, capacity: capacity ?? 999, bookedCount }}
         />
       )}
 
@@ -520,7 +522,7 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
           </div>
           <div className="flex items-center gap-2">
             {capacity != null && (
-              <span className="text-xs text-stone-400">{activeCount} / {capacity} 人</span>
+              <span className="text-xs text-stone-400">已约 {bookedCount} / {capacity} 人{bookedCount !== activeCount ? ` · 名单 ${activeCount} 人` : ""}{isFull ? " · 已满" : ""}</span>
             )}
             {sessionId && (
               <button
@@ -572,7 +574,7 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
                     <>
                       <div className="fixed inset-0 z-10" onClick={() => setOpenMenu(null)} />
                       <div className="absolute right-0 top-full mt-1 z-20 bg-white border border-stone-200 rounded-lg shadow-lg overflow-hidden min-w-[96px]">
-                        {rosterActions(r).map((action) => (
+                        {rosterActions(r, isFull).map((action) => (
                           <button
                             key={action.next}
                             onClick={() => changeStatus(r.id, action.next as Reservation["status"])}
@@ -581,7 +583,7 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
                             {action.label}
                           </button>
                         ))}
-                        {rosterActions(r).length === 0 && (
+                        {rosterActions(r, isFull).length === 0 && (
                           <div className="text-xs px-3 py-2 text-stone-400">无可用操作</div>
                         )}
                         {r.status === "已确认" && !canCheckIn(r, localDateTime()) && (

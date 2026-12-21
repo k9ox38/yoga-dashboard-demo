@@ -245,6 +245,8 @@ export type BookingEligibility = {
   label: string;
   /** Why a 小班课 is paid from a class pack although the member has a pass. */
   note?: string;
+  /** The class has no seat left (课程已满): choosing another class helps, buying a card doesn't. */
+  full?: boolean;
 };
 
 /**
