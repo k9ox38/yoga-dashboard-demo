@@ -20,16 +20,17 @@ describe("today's classes from 排课 and 预约管理", () => {
     expect(day.group.map((cls) => cls.sessionId)).toEqual(["s1", "s2"]);
     expect(day.laterGroup).toBe(1);
     const [s1, s2] = day.group;
-    expect(s1).toMatchObject({ coach: "吴安雅", booked: 18, attended: 18, absent: 0, cancelled: 1 });
-    // 吴桐 (r10) is marked 未到; 赵清 (r6) cancelled.
-    expect(s2).toMatchObject({ coach: "陈丽", booked: 12, attended: 11, absent: 1, cancelled: 1 });
+    // 林晓, 孙菲, 叶青 and 冯露 are booked; 陈悦 (r2) cancelled.
+    expect(s1).toMatchObject({ coach: "吴安雅", booked: 4, attended: 4, absent: 0, cancelled: 1 });
+    // 吴桐 (r10) is marked 未到, 宋怡 and 唐佳 are booked; 赵清 (r6) cancelled.
+    expect(s2).toMatchObject({ coach: "陈丽", booked: 3, attended: 2, absent: 1, cancelled: 1 });
     expect(classesOn(today, at("06:59"), source()).group).toHaveLength(0);
     expect(classesOn(today, at("07:00"), source()).group).toHaveLength(1);
   });
 
   it("marking a member 未到 moves one attendance to 缺席", () => {
     const after = classesOn(today, noon, source(withStatus("r1", "未到"))).group[0];
-    expect(after).toMatchObject({ attended: 17, absent: 1 });
+    expect(after).toMatchObject({ attended: 3, absent: 1 });
     expect(after.attended + after.absent).toBe(after.booked);
   });
 
@@ -44,7 +45,7 @@ describe("today's classes from 排课 and 预约管理", () => {
   });
 
   it("gives each class today a status the schedule list can show", () => {
-    expect(classStatus(session("s2"), noon, source())).toEqual({ kind: "group", started: true, attended: 11, absent: 1, cancelled: 1 });
+    expect(classStatus(session("s2"), noon, source())).toEqual({ kind: "group", started: true, attended: 2, absent: 1, cancelled: 1 });
     expect(classStatus(session("s3"), noon, source())).toMatchObject({ kind: "group", started: false });
     expect(classStatus(session("s11"), noon, source())).toEqual({ kind: "private", status: "已确认" });
   });
@@ -121,16 +122,16 @@ describe("the report model takes today's classes from the store", () => {
   it("counts today from the store and leaves earlier days on the sample", () => {
     const model = build();
     expect(model.figures(todayOnly)).toMatchObject({
-      groupSessions: 2, privateSessions: 0, sessions: 2, attended: 29, absent: 1, cancelled: 2,
-      classesSource: "live", classesLive: { sessions: 2, attended: 29 },
+      groupSessions: 2, privateSessions: 0, sessions: 2, attended: 6, absent: 1, cancelled: 2,
+      classesSource: "live", classesLive: { sessions: 2, attended: 6 },
     });
     const week = model.figures(lastWeek);
     const before = sample.figures(untilYesterday);
     expect(week.sessions).toBe(before.sessions + 2);
-    expect(week.attended).toBe(before.attended + 29);
+    expect(week.attended).toBe(before.attended + 6);
     expect(week.absent).toBe(before.absent + 1);
     expect(week.cancelled).toBe(before.cancelled + 2);
-    expect(week).toMatchObject({ classesSource: "mixed", classesLive: { sessions: 2, attended: 29 } });
+    expect(week).toMatchObject({ classesSource: "mixed", classesLive: { sessions: 2, attended: 6 } });
     expect(model.figures(untilYesterday)).toMatchObject({ sessions: before.sessions, attended: before.attended, classesSource: "sample", classesLive: null });
   });
 
@@ -145,7 +146,7 @@ describe("the report model takes today's classes from the store", () => {
   });
 
   it("the coach filter keeps only that coach's classes", () => {
-    expect(build().figures(todayOnly, { type: "全部", coach: "陈丽" })).toMatchObject({ groupSessions: 1, attended: 11, absent: 1 });
+    expect(build().figures(todayOnly, { type: "全部", coach: "陈丽" })).toMatchObject({ groupSessions: 1, attended: 2, absent: 1 });
   });
 
   it("a class that matches no usual slot gets its own row, only in periods that include it", () => {
@@ -167,8 +168,8 @@ describe("seats a class has left", () => {
     expect(seatsLeft({ classId: "unknown", booked: 99 }, templates)).toBe(Infinity);
   });
 
-  it("finds today's full 深度放松 and the booked one-to-one class full in the seed", () => {
+  it("finds the booked one-to-one class full in the seed, and no group class", () => {
     const full = classSessions.filter((session) => seatsLeft(session, classTemplates) === 0).map((session) => session.id);
-    expect(full).toEqual(expect.arrayContaining(["s3", "s11"]));
+    expect(full).toEqual(["s11"]);
   });
 });

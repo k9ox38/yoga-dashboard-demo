@@ -183,19 +183,19 @@ export const classTemplates: ClassTemplate[] = [
   { id: "t8", name: "一对一私教", description: "根据学员目标定制的私人课程，针对性强。", difficulty: 2, format: "私教", capacity: 1 },
 ];
 
-/** `booked` is the class's 已约 count. It includes the named bookings below that hold a seat (not 已取消). */
-export const classSessions: ClassSession[] = [
-  { id: "s1", classId: "t1", instructor: "吴安雅", room: "A 馆", date: addDays(0), start: "07:00", end: "08:00", booked: 18, difficulty: 3, isVisible: true  },
-  { id: "s2", classId: "t2", instructor: "陈丽",   room: "B 馆", date: addDays(0), start: "09:30", end: "10:45", booked: 12, difficulty: 1, isVisible: true  },
-  { id: "s3", classId: "t3", instructor: "谭美",   room: "C 馆", date: addDays(0), start: "18:30", end: "19:45", booked: 18, difficulty: 2, isVisible: true  },
-  { id: "s4", classId: "t4", instructor: "拉吉",   room: "A 馆", date: addDays(1), start: "06:30", end: "08:00", booked: 9,  difficulty: 5, isVisible: true  },
+/** The week's classes; 已约 (`booked`) is worked out below from the bookings, so every seat has a name on the roster. */
+const sessionSeeds: Array<Omit<ClassSession, "booked">> = [
+  { id: "s1", classId: "t1", instructor: "吴安雅", room: "A 馆", date: addDays(0), start: "07:00", end: "08:00", difficulty: 3, isVisible: true  },
+  { id: "s2", classId: "t2", instructor: "陈丽",   room: "B 馆", date: addDays(0), start: "09:30", end: "10:45", difficulty: 1, isVisible: true  },
+  { id: "s3", classId: "t3", instructor: "谭美",   room: "C 馆", date: addDays(0), start: "18:30", end: "19:45", difficulty: 2, isVisible: true  },
+  { id: "s4", classId: "t4", instructor: "拉吉",   room: "A 馆", date: addDays(1), start: "06:30", end: "08:00", difficulty: 5, isVisible: true  },
   // s5 (空中吊绳 · 苏菲娅) was cancelled when the coach was disabled; see the audit log.
-  { id: "s6", classId: "t6", instructor: "谭美",   room: "B 馆", date: addDays(2), start: "10:00", end: "11:00", booked: 6,  difficulty: 1, isVisible: true  },
-  { id: "s7", classId: "t7", instructor: "吴安雅", room: "A 馆", date: addDays(2), start: "18:00", end: "19:15", booked: 20, difficulty: 4, isVisible: true  },
-  { id: "s8", classId: "t3", instructor: "陈丽",   room: "C 馆", date: addDays(3), start: "20:00", end: "21:00", booked: 14, difficulty: 2, isVisible: true  },
-  { id: "s9", classId: "t8", instructor: "吴安雅", room: "私教室 1", date: addDays(4), start: "14:00", end: "15:00", booked: 0, difficulty: 2, isVisible: true },
-  { id: "s10", classId: "t8", instructor: "陈丽", room: "私教室 2", date: addDays(5), start: "16:30", end: "17:30", booked: 0, difficulty: 2, isVisible: true },
-  { id: "s11", classId: "t8", instructor: "吴安雅", room: "私教室 1", date: addDays(0), start: "15:00", end: "16:00", booked: 1, difficulty: 2, isVisible: true },
+  { id: "s6", classId: "t6", instructor: "谭美",   room: "B 馆", date: addDays(2), start: "10:00", end: "11:00", difficulty: 1, isVisible: true  },
+  { id: "s7", classId: "t7", instructor: "吴安雅", room: "A 馆", date: addDays(2), start: "18:00", end: "19:15", difficulty: 4, isVisible: true  },
+  { id: "s8", classId: "t3", instructor: "陈丽",   room: "C 馆", date: addDays(3), start: "20:00", end: "21:00", difficulty: 2, isVisible: true  },
+  { id: "s9", classId: "t8", instructor: "吴安雅", room: "私教室 1", date: addDays(4), start: "14:00", end: "15:00", difficulty: 2, isVisible: true },
+  { id: "s10", classId: "t8", instructor: "陈丽", room: "私教室 2", date: addDays(5), start: "16:30", end: "17:30", difficulty: 2, isVisible: true },
+  { id: "s11", classId: "t8", instructor: "吴安雅", room: "私教室 1", date: addDays(0), start: "15:00", end: "16:00", difficulty: 2, isVisible: true },
 ];
 
 export const reservations: Reservation[] = [
@@ -210,7 +210,40 @@ export const reservations: Reservation[] = [
   { id: "r10", member: "吴桐", memberId: "M000137", sessionId: "s2", className: "舒缓基础", date: addDays(0), time: "09:30", status: "未到", benefit: "月卡权益", bookedAt: `${addDays(-2)} 17:25` },
   // 林晓's 预约冻结 session: 签到 uses it up and recognises ¥320.
   { id: "r11", member: "林晓", memberId: "M000128", sessionId: "s11", className: "一对一私教", date: addDays(0), time: "15:00", status: "已确认", benefit: "扣次 1 次", bookedAt: `${addDays(-1)} 18:40`, cardId: "M000128-private", chargeValue: 320 },
+  // Members booked with their own pass (one 小班课 a day), so every seat on 排课 has a name and can be checked in.
+  { id: "r12", member: "孙菲", memberId: "M000140", sessionId: "s1", className: "晨间流动", date: addDays(0), time: "07:00", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 20:05` },
+  { id: "r13", member: "叶青", memberId: "M000152", sessionId: "s1", className: "晨间流动", date: addDays(0), time: "07:00", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-2)} 22:18` },
+  { id: "r14", member: "冯露", memberId: "M000147", sessionId: "s1", className: "晨间流动", date: addDays(0), time: "07:00", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 06:52` },
+  { id: "r15", member: "宋怡", memberId: "M000146", sessionId: "s2", className: "舒缓基础", date: addDays(0), time: "09:30", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 12:30` },
+  { id: "r16", member: "唐佳", memberId: "M000143", sessionId: "s2", className: "舒缓基础", date: addDays(0), time: "09:30", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-2)} 19:47` },
+  { id: "r17", member: "王蕾", memberId: "M000134", sessionId: "s3", className: "深度放松", date: addDays(0), time: "18:30", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 08:15` },
+  { id: "r18", member: "蒋雯", memberId: "M000149", sessionId: "s3", className: "深度放松", date: addDays(0), time: "18:30", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-3)} 21:02` },
+  { id: "r19", member: "苏晴", memberId: "M000132", sessionId: "s3", className: "深度放松", date: addDays(0), time: "18:30", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 17:40` },
+  { id: "r20", member: "李然", memberId: "M000135", sessionId: "s3", className: "深度放松", date: addDays(0), time: "18:30", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-2)} 10:26` },
+  { id: "r21", member: "徐璐", memberId: "M000141", sessionId: "s3", className: "深度放松", date: addDays(0), time: "18:30", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 13:11` },
+  { id: "r22", member: "叶青", memberId: "M000152", sessionId: "s4", className: "进阶强化", date: addDays(1), time: "06:30", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-2)} 22:20` },
+  { id: "r23", member: "孙菲", memberId: "M000140", sessionId: "s4", className: "进阶强化", date: addDays(1), time: "06:30", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 20:07` },
+  { id: "r24", member: "林晓", memberId: "M000128", sessionId: "s4", className: "进阶强化", date: addDays(1), time: "06:30", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 21:16` },
+  { id: "r25", member: "冯露", memberId: "M000147", sessionId: "s4", className: "进阶强化", date: addDays(1), time: "06:30", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 06:55` },
+  { id: "r26", member: "宋怡", memberId: "M000146", sessionId: "s6", className: "产前产后", date: addDays(2), time: "10:00", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 12:34` },
+  { id: "r27", member: "蒋雯", memberId: "M000149", sessionId: "s6", className: "产前产后", date: addDays(2), time: "10:00", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-3)} 21:05` },
+  { id: "r28", member: "吴桐", memberId: "M000137", sessionId: "s7", className: "力量塑形", date: addDays(2), time: "18:00", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-2)} 17:30` },
+  { id: "r29", member: "唐佳", memberId: "M000143", sessionId: "s7", className: "力量塑形", date: addDays(2), time: "18:00", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-2)} 19:50` },
+  { id: "r30", member: "苏晴", memberId: "M000132", sessionId: "s7", className: "力量塑形", date: addDays(2), time: "18:00", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 17:44` },
+  { id: "r31", member: "徐璐", memberId: "M000141", sessionId: "s7", className: "力量塑形", date: addDays(2), time: "18:00", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 13:15` },
+  { id: "r32", member: "李然", memberId: "M000135", sessionId: "s7", className: "力量塑形", date: addDays(2), time: "18:00", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 20:55` },
+  { id: "r33", member: "林晓", memberId: "M000128", sessionId: "s8", className: "深度放松", date: addDays(3), time: "20:00", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 21:18` },
+  { id: "r34", member: "孙菲", memberId: "M000140", sessionId: "s8", className: "深度放松", date: addDays(3), time: "20:00", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 20:10` },
+  { id: "r35", member: "叶青", memberId: "M000152", sessionId: "s8", className: "深度放松", date: addDays(3), time: "20:00", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-2)} 22:24` },
+  { id: "r36", member: "冯露", memberId: "M000147", sessionId: "s8", className: "深度放松", date: addDays(3), time: "20:00", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-1)} 07:01` },
+  { id: "r37", member: "唐佳", memberId: "M000143", sessionId: "s8", className: "深度放松", date: addDays(3), time: "20:00", status: "已确认", benefit: "月卡权益", bookedAt: `${addDays(-2)} 19:55` },
 ];
+
+/** 排课's 已约: every booking that holds a seat (booked, checked in or 缺席), so it matches the roster. */
+export const classSessions: ClassSession[] = sessionSeeds.map((session) => ({
+  ...session,
+  booked: reservations.filter((booking) => booking.sessionId === session.id && booking.status !== "已取消").length,
+}));
 
 export const packageProducts: PackageProduct[] = [
   { id: "p1", code: "PKG-0001", name: "5 节体验包", type: "class_pack", scope: "group", price: 680, sessions: 5, status: "上架中", createdAt: "2026-01-10" },

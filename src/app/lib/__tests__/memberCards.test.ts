@@ -171,9 +171,9 @@ describe("小班课 bookings from a class pack", () => {
   });
 
   it("a pass pays for one group class a day; a class pack pays for the next", () => {
-    // 林晓 has a 月卡 booking today (r1) and a 10 节课时包.
+    // 林晓 has a 月卡 booking today (r1) and tomorrow (r24), none in two days, and a 10 节课时包.
     const linXiao = who("M000128");
-    expect(bookingEligibility(linXiao, { date: addDays(today, 1), format: "团课" }, context)).toMatchObject({ ok: true, benefit: "月卡权益" });
+    expect(bookingEligibility(linXiao, { date: addDays(today, 2), format: "团课" }, context)).toMatchObject({ ok: true, benefit: "月卡权益" });
     const second = bookingEligibility(linXiao, groupClassToday, context);
     expect(second).toMatchObject({ ok: true, benefit: "扣次 1 次" });
     expect(second.note).toBe("月卡当天已约 1 节小班课（每天最多 1 节），本节从课时包扣次");
@@ -375,30 +375,66 @@ describe("a member can't be booked into a class twice, or into a full one", () =
   const check = (who: Member, id: string, bookings: Reservation[] = reservations) =>
     canBookClass(who, session(id), { templates: classTemplates, packages: packageProducts, reservations: bookings, today });
   const linXiao = withOrderCards(members, demoOrders, packageProducts, today).find((item) => item.id === "M000128")!;
-  const s4 = session("s4");
+  // 力量塑形 in two days: a class 林晓 isn't booked into.
+  const s7 = session("s7");
   const booking = (who: Member, status: Reservation["status"], benefit: Reservation["benefit"] = "月卡权益"): Reservation =>
-    ({ id: `x-${status}`, member: who.name, memberId: who.id, sessionId: s4.id, className: "进阶强化", date: s4.date, time: s4.start, status, benefit, bookedAt: "" });
+    ({ id: `x-${status}`, member: who.name, memberId: who.id, sessionId: s7.id, className: "力量塑形", date: s7.date, time: s7.start, status, benefit, bookedAt: "" });
 
   it("林晓, with a pass and a class pack, can book a class once but not again from the pack", () => {
-    expect(check(linXiao, "s4")).toMatchObject({ ok: true, benefit: "月卡权益" });
+    expect(check(linXiao, "s7")).toMatchObject({ ok: true, benefit: "月卡权益" });
     // Without this check the pass's one-a-day limit sent the second booking to the class pack.
-    expect(bookingEligibility(linXiao, { date: s4.date, format: "团课" }, { packages: packageProducts, reservations: [booking(linXiao, "已确认")], today }))
+    expect(bookingEligibility(linXiao, { date: s7.date, format: "团课" }, { packages: packageProducts, reservations: [booking(linXiao, "已确认")], today }))
       .toMatchObject({ ok: true, benefit: "扣次 1 次" });
-    expect(check(linXiao, "s4", [booking(linXiao, "已确认")])).toMatchObject({ ok: false, reason: "已预约此课程", otherClass: true });
+    expect(check(linXiao, "s7", [booking(linXiao, "已确认")])).toMatchObject({ ok: false, reason: "已预约此课程", otherClass: true });
   });
 
   it("a booking checked in or marked 缺席 still holds the seat; a cancelled one doesn't", () => {
-    expect(check(linXiao, "s4", [booking(linXiao, "已签到")]).reason).toBe("已预约此课程");
-    expect(check(linXiao, "s4", [booking(linXiao, "未到")]).reason).toBe("已预约此课程");
-    expect(check(linXiao, "s4", [booking(linXiao, "已取消")]).ok).toBe(true);
-    expect(alreadyBooked(linXiao.id, s4.id, [booking(linXiao, "已确认")], "x-已确认")).toBe(false);
+    expect(check(linXiao, "s7", [booking(linXiao, "已签到")]).reason).toBe("已预约此课程");
+    expect(check(linXiao, "s7", [booking(linXiao, "未到")]).reason).toBe("已预约此课程");
+    expect(check(linXiao, "s7", [booking(linXiao, "已取消")]).ok).toBe(true);
+    expect(alreadyBooked(linXiao.id, s7.id, [booking(linXiao, "已确认")], "x-已确认")).toBe(false);
   });
 
   it("the seed's own bookings and full classes are refused with the right reason", () => {
     expect(check(linXiao, "s1")).toMatchObject({ ok: false, reason: "已预约此课程" });
     expect(check(member("M000137"), "s2")).toMatchObject({ ok: false, reason: "已预约此课程" });
-    expect(check(member("M000142"), "s3")).toMatchObject({ ok: false, reason: "课程已满", otherClass: true });
-    expect(check(member("M000133"), "s4")).toMatchObject({ ok: false, reason: "无有效月卡或课时包" });
-    expect(check(member("M000133"), "s4").otherClass).toBeUndefined();
+    expect(check(member("M000142"), "s11")).toMatchObject({ ok: false, reason: "课程已满", otherClass: true });
+    expect(check(member("M000133"), "s7")).toMatchObject({ ok: false, reason: "无有效月卡或课时包" });
+    expect(check(member("M000133"), "s7").otherClass).toBeUndefined();
+  });
+});
+
+describe("every seat on 排课 has a member's name", () => {
+  const seeded = withOrderCards(members, demoOrders, packageProducts, today);
+  const who = (id: string) => seeded.find((item) => item.id === id)!;
+  const seats = reservations.filter((booking) => booking.status !== "已取消");
+
+  it("each class's 已约 is the bookings holding a seat in it, within its capacity", () => {
+    for (const session of classSessions) {
+      const capacity = classTemplates.find((template) => template.id === session.classId)!.capacity;
+      expect(session.booked, session.id).toBe(seats.filter((booking) => booking.sessionId === session.id).length);
+      expect(session.booked, session.id).toBeLessThanOrEqual(capacity);
+    }
+    expect(classSessions.find((session) => session.id === "s1")?.booked).toBe(4);
+  });
+
+  it("each booking is one the member could make: their card pays, once per class, a pass once a day", () => {
+    for (const booking of seats) {
+      const member = who(booking.memberId);
+      const session = classSessions.find((item) => item.id === booking.sessionId)!;
+      const format = classTemplates.find((template) => template.id === session.classId)!.format;
+      expect(booking.member, booking.id).toBe(member.name);
+      expect([booking.date, booking.time], booking.id).toEqual([session.date, session.start]);
+      const others = reservations.filter((item) => item.id !== booking.id);
+      expect(bookingEligibility(member, { date: session.date, format }, { packages: packageProducts, reservations: others, today }), booking.id).toMatchObject({ ok: true, benefit: booking.benefit });
+      expect(alreadyBooked(member.id, session.id, others), booking.id).toBe(false);
+      if (booking.benefit === "月卡权益") expect(member.expiry && booking.date <= member.expiry, `${booking.id} within the pass`).toBe(true);
+    }
+  });
+
+  it("leaves the four 待激活 passes waiting for a first class", () => {
+    for (const member of seeded.filter((item) => item.monthlyStatus === "待激活")) {
+      expect(seats.filter((booking) => booking.memberId === member.id && booking.benefit === "月卡权益"), member.name).toEqual([]);
+    }
   });
 });
