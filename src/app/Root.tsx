@@ -37,6 +37,11 @@ function RootLayout() {
 
   // Close the phone/tablet nav drawer whenever the page changes, and on Escape.
   useEffect(() => { setNavOpen(false); }, [pathname]);
+  // The class, course and coach windows belong to the page that opened them: leaving the page (Back, a
+  // link or a typed address) closes them, or they would stay on top of the next page and block it.
+  const modalOpen = store.modal.kind !== "none";
+  const { closeModal } = store;
+  useEffect(() => { if (modalOpen) closeModal(); }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!navOpen) return;
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setNavOpen(false); };
