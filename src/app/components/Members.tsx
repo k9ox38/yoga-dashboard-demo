@@ -39,6 +39,14 @@ type ReservationRow = {
   benefit: string;
   detail: string;
 };
+const BOOKING_STATUSES: ReservationRow["status"][] = ["已预约", "已完成", "缺席", "已取消"];
+/** The same colours as 预约管理, so a cancelled or 缺席 booking doesn't look like a confirmed one. */
+const BOOKING_STATUS_STYLE: Record<ReservationRow["status"], string> = {
+  已预约: "bg-booking-soft text-emerald-700",
+  已完成: "bg-emerald-100 text-emerald-800",
+  缺席: "bg-amber-100 text-amber-800",
+  已取消: "bg-slate-100 text-slate-600",
+};
 type DrawerState =
   | { type: "add" }
   | { type: "card"; memberId: string; preset?: MemberPackagePreset }
@@ -165,12 +173,12 @@ function MemberDetail({ member, bookings, notice, initialTab, onBack, onEdit, on
           <section className={`${cardClass} overflow-hidden`}>
             <div className="flex gap-5 overflow-x-auto border-b border-slate-100 px-5 sm:gap-7">{tabs.map((tab) => <Button key={tab} variant="ghost" onClick={() => setActiveTab(tab)} className={`h-14 shrink-0 rounded-none border-b-[3px] px-1 hover:bg-transparent ${activeTab === tab ? "border-emerald-600 font-semibold text-emerald-700" : "border-transparent text-slate-600"}`}>{tab}</Button>)}</div>
             {activeTab === "预约记录" ? <>
-              <div className="px-5 py-3"><SimpleSelect value={reservationStatus} onChange={(value) => { setReservationStatus(value); setReservationPage(1); }} options={["全部状态", "已预约", "已完成"]} ariaLabel="预约状态" className="w-40" /></div>
+              <div className="px-5 py-3"><SimpleSelect value={reservationStatus} onChange={(value) => { setReservationStatus(value); setReservationPage(1); }} options={["全部状态", ...BOOKING_STATUSES]} optionLabels={Object.fromEntries([["全部状态", `全部状态（${bookings.length}）`], ...BOOKING_STATUSES.map((status) => [status, `${status}（${bookings.filter((item) => item.status === status).length}）`])])} ariaLabel="预约状态" className="w-44" /></div>
               <div className="overflow-x-auto px-5"><table className="w-full min-w-[680px] text-left text-sm"><thead className="bg-slate-50 text-slate-600"><tr>{["课程", "上课时间", "预约状态", "权益处理", "操作"].map((item) => <th key={item} className="px-4 py-3 font-medium">{item}</th>)}</tr></thead>
                 <tbody>{visibleBookings.map((item) => <Fragment key={item.id}>
-                  <tr className="border-b border-slate-100"><td className="px-4 py-3">{item.course}</td><td className="px-4 py-3 tabular-nums">{item.time}</td><td className="px-4 py-3"><span className="rounded-full bg-emerald-50 px-3 py-1 text-xs text-emerald-700">{item.status}</span></td><td className="px-4 py-3">{item.benefit}</td><td className="px-4 py-3"><Button variant="link" className="h-auto p-0 text-emerald-700" onClick={() => setExpandedId(expandedId === item.id ? null : item.id)}>{expandedId === item.id ? "收起" : "查看"}</Button></td></tr>
+                  <tr className="border-b border-slate-100"><td className="px-4 py-3">{item.course}</td><td className="px-4 py-3 tabular-nums">{item.time}</td><td className="px-4 py-3"><span className={`whitespace-nowrap rounded-full px-3 py-1 text-xs ${BOOKING_STATUS_STYLE[item.status]}`}>{item.status}</span></td><td className="px-4 py-3">{item.benefit}</td><td className="px-4 py-3"><Button variant="link" className="h-auto p-0 text-emerald-700" onClick={() => setExpandedId(expandedId === item.id ? null : item.id)}>{expandedId === item.id ? "收起" : "查看"}</Button></td></tr>
                   {expandedId === item.id && <tr className="bg-slate-50/80"><td colSpan={5} className="px-4 py-4 text-sm leading-6 text-slate-600"><div className="font-medium text-slate-800">预约明细</div><div className="mt-1">{item.detail}</div><div className="mt-1 text-xs text-slate-500">记录编号：{item.id} · 当前为前端 mock 数据</div></td></tr>}
-                </Fragment>)}</tbody>
+                </Fragment>)}{!visibleBookings.length && <tr><td colSpan={5} className="px-4 py-10 text-center text-slate-500">{bookings.length ? `暂无${reservationStatus}的预约` : "暂无预约记录"}</td></tr>}</tbody>
               </table></div>
               <div className="flex items-center justify-between px-5 py-4 text-sm text-slate-500"><span>共 {filteredBookings.length} 条记录</span><div className="flex gap-2"><Button size="icon" variant="outline" className="size-8" disabled={currentReservationPage === 1} onClick={() => setReservationPage(currentReservationPage - 1)}><ChevronLeft /></Button>{Array.from({ length: reservationPages }, (_, index) => index + 1).map((number) => <Button key={number} size="icon" variant={number === currentReservationPage ? "default" : "outline"} className={`size-8 ${number === currentReservationPage ? "bg-emerald-600 text-white" : ""}`} onClick={() => setReservationPage(number)}>{number}</Button>)}<Button size="icon" variant="outline" className="size-8" disabled={currentReservationPage === reservationPages} onClick={() => setReservationPage(currentReservationPage + 1)}><ChevronRight /></Button></div></div>
             </> : activeTab === "购卡记录" ? <MemberPurchases member={member} onCard={() => onCard()} /> : activeTab === "权益流水" ? <MemberBenefitLog member={member} /> : <MemberOperationLog member={member} />}
@@ -329,6 +337,8 @@ export function Members() {
   };
   const memberBookings: ReservationRow[] = selectedMember ? reservations
     .filter((reservation) => reservation.memberId === selectedMember.id)
+    // Latest class first, wherever the booking was made.
+    .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`))
     .map((reservation) => {
       const session = sessions.find((item) => item.id === reservation.sessionId);
       const template = templates.find((item) => item.id === session?.classId);
