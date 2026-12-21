@@ -21,9 +21,11 @@ import {
 import { addDays, localDate, localDateTime } from "./lib/dates";
 import { computeMonthlyStatus } from "./lib/cardStatus";
 import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoReconRecord, type PayChannel } from "./lib/demoCommerce";
-import { alreadyBooked, applyBookingStatus, bookingActivity, canBookClass, cardForOrder, chargeForBooking, grantCard, lastClassDate, memberActivity, passActivationText, refundCard, withOrderCards, withPassActivation, type BookingEligibility } from "./lib/memberCards";
+import { alreadyBooked, applyBookingStatus, bookingActivity, canBookClass, cardForOrder, currentPassCard, chargeForBooking, grantCard, lastClassDate, memberActivity, passActivationText, refundCard, withOrderCards, withPassActivation, type BookingEligibility } from "./lib/memberCards";
 import { holdsSeat, seatsLeft } from "./lib/liveClasses";
 import { classWithTime, orderActivity, profileActivity, withBenefitLog, withPassUse, withSeedHistory } from "./lib/memberLedger";
+import { changedFields, type AuditAction, type AuditEntry, type AuditObject } from "./lib/auditLog";
+import { DEMO_ACCOUNT, readSession } from "./lib/auth";
 
 /** Each member's 最近上课 before any booking in this session was checked in. */
 const seedLastClass = new Map(seedMembers.map((member) => [member.id, member.lastClass]));
@@ -84,12 +86,16 @@ export type Store = {
   refundOrder: (id: string) => void;
   updateReconRecords: (update: (records: DemoReconRecord[]) => DemoReconRecord[]) => void;
   resetReconRecords: () => void;
+  /** 审计日志 rows for changes to courses, 排课, coaches and packages made since the page was opened, newest first. Member actions are read from each member's 操作记录. */
+  auditLog: AuditEntry[];
+  /** When this visit began: 审计日志 marks what was done since as 本次. */
+  sessionStartedAt: string;
 };
 
 /** Payment options on 办理购卡, as order channels. */
 const PAYMENT_CHANNELS: Record<string, PayChannel> = { 微信: "微信支付", 线下现金: "现金" };
 
-const createActivity = (activity: Omit<MemberActivity, "id" | "time">): MemberActivity => memberActivity(activity.description, activity.actor);
+const createActivity = (activity: Omit<MemberActivity, "id" | "time">): MemberActivity => memberActivity(activity.description, activity.actor, activity.ref);
 const ORDER_ACTOR = "管理员 · 订单管理";
 const createInstructorActivity = (description: string): InstructorActivity => ({
   id: crypto.randomUUID(),
@@ -107,6 +113,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [orders, setOrders] = useState<DemoOrder[]>(demoOrders);
   const [reconRecords, setReconRecords] = useState<DemoReconRecord[]>(demoReconRecords);
   const [modal, setModal] = useState<ModalState>({ kind: "none" });
+  const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
+  const [sessionStartedAt] = useState(() => localDateTime());
+
+  /** Logs a change to a course, 排课, coach or package in 审计日志, as done by the signed-in admin. */
+  const audit = (actionType: AuditAction, objectType: AuditObject, objectId: string, description: string, change?: Pick<AuditEntry, "before" | "after">) => {
+    const admin = readSession() ?? DEMO_ACCOUNT;
+    setAuditLog((prev) => [{ id: `LIVE-${crypto.randomUUID().slice(0, 8)}`, actionType, objectType, objectId, description, operator: admin.name, operatorRole: admin.role, timestamp: localDateTime(), ...change }, ...prev]);
+  };
+  const sessionLabel = (s: ClassSession) => `${templates.find((template) => template.id === s.classId)?.name ?? "课程"} · ${s.date.slice(5)} ${s.start}`;
 
   const sessionCounts = useMemo(() => {
     const m: Record<string, number> = {};
@@ -149,6 +164,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     reservations,
     orders,
     reconRecords,
+    auditLog,
+    sessionStartedAt,
     addOrder: (order) => {
       setOrders((prev) => [order, ...prev]);
       if (order.status === "已支付") grantOrderCard(order);
@@ -192,14 +209,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     openEditSession: (s) => setModal({ kind: "session", editing: s }),
     closeModal: () => setModal({ kind: "none" }),
-    submitClass: (t) =>
-      setTemplates((prev) => prev.some((x) => x.id === t.id) ? prev.map((x) => x.id === t.id ? t : x) : [...prev, t]),
+    submitClass: (t) => {
+      const before = templates.find((x) => x.id === t.id);
+      setTemplates((prev) => prev.some((x) => x.id === t.id) ? prev.map((x) => x.id === t.id ? t : x) : [...prev, t]);
+      const change = before && changedFields(before, t, { name: "name", format: "format", capacity: "capacity", difficulty: "difficulty", description: "description" });
+      if (!before) audit("创建", "课程", t.id, `创建课程「${t.name}」`, { after: { name: t.name, format: t.format, capacity: t.capacity, difficulty: t.difficulty } });
+      else if (change) audit("更新", "课程", t.id, `更新课程「${t.name}」`, change);
+    },
     deleteClass: (id) => {
+      const template = templates.find((t) => t.id === id);
+      const scheduled = sessions.filter((s) => s.classId === id).length;
       setTemplates((prev) => prev.filter((t) => t.id !== id));
       setSessions((prev) => prev.filter((s) => s.classId !== id));
+      if (template) audit("删除", "课程", id, `删除课程「${template.name}」${scheduled ? `及其 ${scheduled} 节排课` : ""}`, { before: { name: template.name, format: template.format, capacity: template.capacity } });
     },
     submitSession: (s) => {
       const isEditing = sessions.some((session) => session.id === s.id);
+      const previous = sessions.find((session) => session.id === s.id);
+      const fields = { instructor: "instructor", room: "room", date: "date", start: "start", end: "end", isVisible: "isVisible", difficulty: "difficulty" } as const;
+      const change = previous && changedFields(previous, s, fields);
+      if (!previous) audit("创建", "排课", s.id, `创建排课「${sessionLabel(s)}」`, { after: { classId: s.classId, instructor: s.instructor, date: s.date, start: s.start, end: s.end, room: s.room } });
+      else if (change) audit("更新", "排课", s.id, `更新排课「${sessionLabel(s)}」`, change);
       setSessions((prev) => isEditing ? prev.map((session) => session.id === s.id ? s : session) : [...prev, s]);
       const className = templates.find((template) => template.id === s.classId)?.name ?? "课程";
       setInstructors((prev) => prev.map((instructor) => instructor.name === s.instructor ? {
@@ -207,20 +237,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         activities: [createInstructorActivity(`${isEditing ? "更新" : "新增"}排课：${className}`), ...instructor.activities],
       } : instructor));
     },
-    deleteSession: (id) => setSessions((prev) => prev.filter((s) => s.id !== id)),
+    deleteSession: (id) => {
+      const session = sessions.find((s) => s.id === id);
+      setSessions((prev) => prev.filter((s) => s.id !== id));
+      if (session) audit("删除", "排课", id, `删除排课「${sessionLabel(session)}」`, { before: { classId: session.classId, instructor: session.instructor, date: session.date, start: session.start, room: session.room, booked: session.booked } });
+    },
     openCreateInstructor: () => setModal({ kind: "instructor", editing: null }),
     openEditInstructor: (i) => setModal({ kind: "instructor", editing: i }),
-    submitInstructor: (i) =>
+    submitInstructor: (i) => {
+      const before = instructors.find((x) => x.id === i.id);
       setInstructors((prev) => prev.some((x) => x.id === i.id)
         ? prev.map((x) => x.id === i.id ? { ...i, activities: [createInstructorActivity("编辑教练资料"), ...x.activities] } : x)
-        : [...prev, { ...i, activities: [createInstructorActivity("新增教练档案"), ...i.activities] }]),
-    deleteInstructor: (id) => setInstructors((prev) => prev.filter((x) => x.id !== id)),
-    toggleInstructorStatus: (id) =>
-      setInstructors((prev) => prev.map((instructor) => instructor.id === id ? {
-        ...instructor,
-        status: instructor.status === "启用" ? "禁用" : "启用",
-        activities: [createInstructorActivity(instructor.status === "启用" ? "停用教练" : "启用教练"), ...instructor.activities],
-      } : instructor)),
+        : [...prev, { ...i, activities: [createInstructorActivity("新增教练档案"), ...i.activities] }]);
+      if (!before) audit("创建", "教练", i.id, `新增教练「${i.name}」`, { after: { name: i.name, phone: i.phone, status: i.status } });
+      else audit("更新", "教练", i.id, `编辑教练资料「${i.name}」`, changedFields(before, i, { name: "name", phone: "phone", bio: "bio", status: "status" }));
+    },
+    deleteInstructor: (id) => {
+      const instructor = instructors.find((x) => x.id === id);
+      setInstructors((prev) => prev.filter((x) => x.id !== id));
+      if (instructor) audit("删除", "教练", id, `删除教练「${instructor.name}」`, { before: { name: instructor.name, phone: instructor.phone, status: instructor.status } });
+    },
+    toggleInstructorStatus: (id) => {
+      const instructor = instructors.find((x) => x.id === id);
+      setInstructors((prev) => prev.map((item) => item.id === id ? {
+        ...item,
+        status: item.status === "启用" ? "禁用" : "启用",
+        activities: [createInstructorActivity(item.status === "启用" ? "停用教练" : "启用教练"), ...item.activities],
+      } : item));
+      if (instructor) {
+        const next = instructor.status === "启用" ? "禁用" : "启用";
+        audit("更新", "教练", id, `${next === "禁用" ? "停用" : "启用"}教练「${instructor.name}」`, { before: { status: instructor.status }, after: { status: next } });
+      }
+    },
     addMember: (member) => setMembers((prev) => [{ ...member, activities: [createActivity({ description: "登记会员资料", actor: "管理员" }), ...member.activities] }, ...prev]),
     updateMember: (id, changes) =>
       setMembers((prev) => prev.map((member) => {
@@ -233,17 +281,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setMembers((prev) => prev.map((member) => member.id === id ? { ...member, activities: [createActivity(activity), ...member.activities] } : member)),
     addPackage: (product) => {
       const nextNumber = Math.max(0, ...packages.map((item) => Number(item.code.match(/\d+$/)?.[0] ?? 0))) + 1;
+      const code = `PKG-${String(nextNumber).padStart(4, "0")}`;
       setPackages((prev) => [...prev, {
         ...product,
         id: `p${nextNumber}`,
-        code: `PKG-${String(nextNumber).padStart(4, "0")}`,
+        code,
         createdAt: localDate(),
       }]);
+      audit("创建", "套餐", code, `新增套餐「${product.name}」`, { after: { name: product.name, price: product.price, status: product.status } });
     },
-    updatePackage: (id, changes) =>
-      setPackages((prev) => prev.map((product) => product.id === id ? { ...product, ...changes, id: product.id, code: product.code } : product)),
-    togglePackageStatus: (id) =>
-      setPackages((prev) => prev.map((product) => product.id === id ? { ...product, status: product.status === "上架中" ? "已下架" : "上架中" } : product)),
+    updatePackage: (id, changes) => {
+      const product = packages.find((item) => item.id === id);
+      setPackages((prev) => prev.map((item) => item.id === id ? { ...item, ...changes, id: item.id, code: item.code } : item));
+      const change = product && changedFields(product, changes, { name: "name", price: "price", sessions: "sessions", validDays: "validDays", dailyLimit: "dailyLimit", status: "status" });
+      if (product && change) audit("更新", "套餐", product.code, `更新套餐「${changes.name ?? product.name}」`, change);
+    },
+    togglePackageStatus: (id) => {
+      const product = packages.find((item) => item.id === id);
+      setPackages((prev) => prev.map((item) => item.id === id ? { ...item, status: item.status === "上架中" ? "已下架" : "上架中" } : item));
+      if (product) {
+        const next = product.status === "上架中" ? "已下架" : "上架中";
+        audit("更新", "套餐", product.code, `${next === "已下架" ? "下架" : "上架"}套餐「${product.name}」`, { before: { status: product.status }, after: { status: next } });
+      }
+    },
     purchasePackage: (memberId, packageId, payment) => {
       const product = packages.find((item) => item.id === packageId);
       const buyer = members.find((member) => member.id === memberId);
@@ -286,7 +346,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ...member,
           cards: member.cards.map((item) => item.id === cardId ? { ...item, expireAt, activities: [{ id: crypto.randomUUID(), cardKind: product?.type === "pass" ? "monthly" : "private" as CardKind, time: new Date().toLocaleString("zh-CN", { hour12: false }), description: `延期 ${days} 天，至 ${expireAt}`, actor: "管理员" }, ...item.activities] } : item),
           expiry: product?.type === "pass" && member.monthlyPackageId === product.id ? expireAt : member.expiry,
-          activities: [createActivity({ description: `卡包延期 ${days} 天：${product?.name ?? "套餐"}`, actor: "管理员" }), ...member.activities],
+          activities: [createActivity({ description: `卡包延期 ${days} 天：${product?.name ?? "套餐"}`, actor: "管理员", ref: cardId }), ...member.activities],
         };
         return withBenefitLog(member, { ...next, monthlyStatus: computeMonthlyStatus(next) }, packages);
       })),
@@ -302,7 +362,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           cards: member.cards.map((item) => item.id === cardId ? { ...item, frozen, activities: [{ id: crypto.randomUUID(), cardKind: product?.type === "pass" ? "monthly" : "private" as CardKind, time: new Date().toLocaleString("zh-CN", { hour12: false }), description: frozen ? "冻结卡包" : "解冻卡包", actor: "管理员" }, ...item.activities] } : item),
           monthlyFrozen: product?.type === "pass" && member.monthlyPackageId === product.id ? frozen : member.monthlyFrozen,
           privateFrozen: product?.scope === "private" && member.privatePackageId === product.id ? frozen : member.privateFrozen,
-          activities: [createActivity({ description: `${frozen ? "冻结" : "解冻"}卡包：${product?.name ?? "套餐"}`, actor: "管理员" }), ...member.activities],
+          activities: [createActivity({ description: `${frozen ? "冻结" : "解冻"}卡包：${product?.name ?? "套餐"}`, actor: "管理员", ref: cardId }), ...member.activities],
         }, packages);
       })),
     adjustCardSessions: (memberId, cardId, delta, reason) =>
@@ -318,7 +378,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ...member,
           cards: member.cards.map((item) => item.id === cardId ? { ...item, remainingSessions, activities: [{ id: crypto.randomUUID(), cardKind: "private", time: new Date().toLocaleString("zh-CN", { hour12: false }), description: `调整次数 ${actualDelta >= 0 ? "+" : ""}${actualDelta}：${reason}`, actor: "管理员" }, ...item.activities] } : item),
           privateRemaining: product?.scope === "private" && member.privatePackageId === product.id ? Math.max(0, member.privateRemaining + actualDelta) : member.privateRemaining,
-          activities: [createActivity({ description: `调整卡包次数 ${actualDelta >= 0 ? "+" : ""}${actualDelta}：${reason}`, actor: "管理员" }), ...member.activities],
+          activities: [createActivity({ description: `调整卡包次数 ${actualDelta >= 0 ? "+" : ""}${actualDelta}：${reason}`, actor: "管理员", ref: cardId }), ...member.activities],
         }, packages);
       })),
     addReservation: (reservation) => {
@@ -333,7 +393,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (holdsSeat(booking.status)) changeBooked(booking.sessionId, 1);
       setMembers((prev) => prev.map((item) => item.id === booking.memberId ? withBenefitLog(item, {
         ...applyBookingStatus(item, booking, null, booking.status, packages),
-        activities: [createActivity({ description: `代约课程：${classWithTime(booking)}`, actor: "管理员" }), ...item.activities],
+        activities: [createActivity({ description: `代约课程：${classWithTime(booking)}`, actor: "管理员", ref: booking.id }), ...item.activities],
       }, packages) : item));
     },
     updateReservationStatus: (id, status) => {
@@ -350,11 +410,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           lastClass: lastClassDate(seedLastClass.get(member.id), next, member.id),
         }, next, packages);
         const pass = passActivationText(member, moved);
-        const step = { description: bookingActivity(classWithTime(target), target.status, status, target.chargeValue), actor: "管理员" };
+        const step = { description: bookingActivity(classWithTime(target), target.status, status, target.chargeValue), actor: "管理员", ref: target.id };
         const note = { reason: step.description, actor: step.actor };
         const logged = withBenefitLog(member, {
           ...moved,
-          activities: [...(pass ? [createActivity({ description: pass, actor: "系统" })] : []), createActivity(step), ...member.activities],
+          activities: [...(pass ? [createActivity({ description: pass, actor: "系统", ref: currentPassCard(moved.cards, packages)?.id })] : []), createActivity(step), ...member.activities],
         }, packages, note);
         const usesPass = target.benefit === "月卡权益" && (status === "已签到") !== (target.status === "已签到");
         return usesPass ? withPassUse(logged, packages, status !== "已签到", note) : logged;

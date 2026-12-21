@@ -1,57 +1,41 @@
 import { useState, useMemo } from "react";
-import { RefreshCw, X, Eye, Shield, Activity, Users, Layers } from "lucide-react";
+import { RefreshCw, X, Eye, Shield, Activity, Users, Layers, ChevronLeft, ChevronRight } from "lucide-react";
 import { DateRangePicker } from "./DatePicker";
 import { buildSeedNotices } from "./Notifications";
 import { addDaysFromToday, shiftLocalDateTime } from "../lib/dates";
 import { SelectMenu } from "./SelectMenu";
+import { useStore } from "../store-context";
+import { DEMO_ACCOUNT, readSession } from "../lib/auth";
+import { AUDIT_ACTIONS, AUDIT_OBJECTS, auditFromActivity, byNewest, type AuditAction as ActionType, type AuditEntry as LogEntry, type AuditObject as ObjectType } from "../lib/auditLog";
 
-/* ─── Types ──────────────────────────────────────── */
-
-type ActionType  = "创建" | "更新" | "删除" | "发布" | "归档" | "登录" | "导出" | "审核通过" | "审核拒绝";
-type ObjectType  = "会员" | "教练" | "课程" | "排课" | "预约" | "套餐" | "订单" | "通知" | "系统配置";
-
-interface LogEntry {
-  id: string;
-  actionType: ActionType;
-  operator: string;
-  operatorRole: string;
-  objectType: ObjectType;
-  objectId: string;
-  timestamp: string;
-  description: string;
-  ip?: string;
-  before?: Record<string, unknown>;
-  after?: Record<string, unknown>;
-}
+const PAGE_SIZE = 20;
+type Numbered = LogEntry & { number: string };
 
 /* ─── Seed data ──────────────────────────────────── */
 
-/** Demo history relative to `today`, pointing at the members, orders, notices and sessions the other pages show. */
+/**
+ * Demo history relative to `today` for what members' 操作记录 doesn't cover: notices, logins, exports,
+ * 排课, coaches, packages and settings. Bookings, orders and member changes come from 操作记录.
+ */
 export function buildSeedLogs(today: Date = new Date()): LogEntry[] {
   const at = (days: number, time: string) => shiftLocalDateTime(days, time, today);
   const day = (days: number) => addDaysFromToday(days, today);
-  const orderNo = (days: number, seq: string) => `ORD-${day(days).replace(/-/g, "")}-${seq}`;
   const notice = Object.fromEntries(buildSeedNotices(today).map((item) => [item.id, item.title]));
   const lastMonth = ((today.getMonth() + 11) % 12) + 1;
   const ip = "192.168.1.10";
   const rows: Array<Omit<LogEntry, "id" | "operator" | "operatorRole">> = [
     { actionType: "更新", objectType: "通知", objectId: "n4", timestamp: at(-1, "16:30:00"), description: `编辑草稿「${notice.n4}」`, before: { 维护时段: "待定" }, after: { 维护时段: "02:00–04:00" } },
-    { actionType: "更新", objectType: "预约", objectId: "r5", timestamp: at(-1, "09:30:00"), description: "取消预约「苏晴 · 进阶强化」", before: { status: "已确认" }, after: { status: "已取消" } },
     { actionType: "登录", objectType: "系统配置", objectId: "SYS", timestamp: at(-1, "08:55:00"), description: "管理员登录系统", ip },
     { actionType: "发布", objectType: "通知", objectId: "n1", timestamp: at(-2, "10:00:00"), description: `发布通知「${notice.n1}」`, before: { status: "草稿" }, after: { status: "已发布" } },
     { actionType: "创建", objectType: "排课", objectId: "s6", timestamp: at(-3, "10:05:18"), description: `创建排课「产前产后 · ${day(2).slice(5)} 10:00」`, after: { classId: "t6", instructor: "谭美", date: day(2), start: "10:00", room: "B 馆" } },
-    { actionType: "更新", objectType: "会员", objectId: "M000128", timestamp: at(-4, "16:00:00"), description: "更新会员「林晓」备注", before: { notes: "" }, after: { notes: "偏好晚间课程" } },
     { actionType: "发布", objectType: "通知", objectId: "n2", timestamp: at(-6, "09:00:00"), description: `发布通知「${notice.n2}」`, before: { status: "草稿" }, after: { status: "已发布" } },
     { actionType: "登录", objectType: "系统配置", objectId: "SYS", timestamp: at(-6, "08:50:00"), description: "管理员登录系统", ip },
     { actionType: "发布", objectType: "通知", objectId: "n3", timestamp: at(-7, "14:00:00"), description: `发布通知「${notice.n3}」`, before: { status: "草稿" }, after: { status: "已发布" } },
     { actionType: "导出", objectType: "会员", objectId: "BATCH", timestamp: at(-8, "10:30:22"), description: "导出会员列表，共 25 条记录", ip },
-    { actionType: "更新", objectType: "订单", objectId: orderNo(-9, "0012"), timestamp: at(-9, "11:42:00"), description: "登记退款申请「苏晴 · 5 节体验包」", before: { status: "已支付" }, after: { status: "退款中" } },
     { actionType: "删除", objectType: "排课", objectId: "s5", timestamp: at(-12, "11:26:05"), description: `取消排课「空中吊绳 · ${day(1).slice(5)} 19:00」：教练已停用`, before: { classId: "t5", instructor: "苏菲娅", date: day(1), start: "19:00", room: "空中阁楼" } },
     { actionType: "更新", objectType: "教练", objectId: "i5", timestamp: at(-12, "11:20:33"), description: "更新教练「苏菲娅」状态为禁用", before: { status: "启用" }, after: { status: "禁用" } },
-    { actionType: "审核通过", objectType: "订单", objectId: orderNo(-14, "0009"), timestamp: at(-14, "15:10:00"), description: "审核通过退款申请「吴桐 · 5 节体验包」", before: { status: "退款中" }, after: { status: "已退款" } },
     { actionType: "导出", objectType: "订单", objectId: "BATCH", timestamp: at(-17, "11:30:00"), description: `导出订单列表（${lastMonth} 月月度对账）`, ip },
     { actionType: "更新", objectType: "套餐", objectId: "PKG-0007", timestamp: at(-20, "09:30:00"), description: "下架套餐「旧版 12 次卡」", before: { status: "上架中" }, after: { status: "已下架" } },
-    { actionType: "创建", objectType: "订单", objectId: orderNo(-23, "0011"), timestamp: at(-23, "10:22:00"), description: "线下录入订单「月卡 · 蒋雯」", after: { userName: "蒋雯", packageName: "月卡", actualAmount: 680, payChannel: "现金" } },
     { actionType: "归档", objectType: "通知", objectId: "n6", timestamp: at(-25, "09:00:00"), description: `归档通知「${notice.n6}」`, before: { status: "已发布" }, after: { status: "已归档" } },
     { actionType: "删除", objectType: "排课", objectId: "s0", timestamp: at(-26, "18:45:22"), description: `删除排课「力量塑形 · ${day(-24).slice(5)} 18:00」`, before: { classId: "t7", instructor: "吴安雅", date: day(-24), start: "18:00" } },
     { actionType: "更新", objectType: "系统配置", objectId: "CFG-interval", timestamp: at(-30, "14:00:00"), description: "更新首页通知条轮播间隔：3 秒 → 4 秒", before: { key: "carousel_interval_ms", value: "3000" }, after: { key: "carousel_interval_ms", value: "4000" } },
@@ -84,6 +68,7 @@ const actionBar: Record<ActionType, string> = {
 
 const objBadge: Record<ObjectType, string> = {
   "会员":  "bg-sky-50 text-sky-700",
+  "卡包":  "bg-cyan-50 text-cyan-700",
   "教练":  "bg-teal-50 text-teal-700",
   "课程":  "bg-emerald-50 text-emerald-700",
   "排课":  "bg-lime-50 text-lime-700",
@@ -97,20 +82,37 @@ const objBadge: Record<ObjectType, string> = {
 /* ─── Main component ─────────────────────────────── */
 
 export function AuditLog() {
-  const [logs]        = useState<LogEntry[]>(() => buildSeedLogs());
-  const [detail, setDetail] = useState<LogEntry | null>(null);
+  const { members, auditLog, sessionStartedAt } = useStore();
+  const [seedLogs]    = useState<LogEntry[]>(() => buildSeedLogs());
+  // Everything done to members comes from their 操作记录, so the two pages always agree.
+  const logs = useMemo(() => {
+    const admin = readSession() ?? DEMO_ACCOUNT;
+    const memberLogs = members.flatMap((member) => member.activities.map((activity) => auditFromActivity(member, activity, admin)));
+    const all = [...auditLog, ...memberLogs, ...seedLogs].sort(byNewest);
+    // Numbered from the oldest, so a row keeps its number as new ones are added.
+    return all.map((log, index) => ({ ...log, number: `LOG-${String(all.length - index).padStart(4, "0")}` }));
+  }, [members, auditLog, seedLogs]);
+  const isLive = (log: LogEntry) => log.timestamp >= sessionStartedAt;
+  const [liveOnly, setLiveOnly] = useState(false);
+  const [page, setPage] = useState(1);
+  const [detail, setDetail] = useState<Numbered | null>(null);
   const [fAction, setFAction] = useState<"" | ActionType>("");
   const [fObject, setFObject] = useState<"" | ObjectType>("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo,   setDateTo]   = useState("");
 
   const filtered = useMemo(() => logs.filter((l) => {
+    if (liveOnly && !isLive(l)) return false;
     if (fAction && l.actionType  !== fAction) return false;
     if (fObject && l.objectType  !== fObject) return false;
     if (dateFrom && l.timestamp.slice(0, 10) < dateFrom) return false;
     if (dateTo   && l.timestamp.slice(0, 10) > dateTo)   return false;
     return true;
-  }), [logs, fAction, fObject, dateFrom, dateTo]);
+  }), [logs, liveOnly, sessionStartedAt, fAction, fObject, dateFrom, dateTo]);
+  const liveCount = logs.filter(isLive).length;
+  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pages);
+  const visible = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   /* Stats */
   const stats = useMemo(() => ({
@@ -134,17 +136,21 @@ export function AuditLog() {
 
       {/* Filter bar */}
       <div className="flex items-center gap-2 flex-wrap">
-        <Sel value={fAction} onChange={(v) => setFAction(v as "" | ActionType)}>
+        <Sel value={fAction} onChange={(v) => { setFAction(v as "" | ActionType); setPage(1); }}>
           <option value="">全部操作类型</option>
-          {(["创建","更新","删除","发布","归档","登录","导出","审核通过","审核拒绝"] as ActionType[]).map(a => <option key={a}>{a}</option>)}
+          {AUDIT_ACTIONS.map(a => <option key={a}>{a}</option>)}
         </Sel>
-        <Sel value={fObject} onChange={(v) => setFObject(v as "" | ObjectType)}>
+        <Sel value={fObject} onChange={(v) => { setFObject(v as "" | ObjectType); setPage(1); }}>
           <option value="">全部对象类型</option>
-          {(["会员","教练","课程","排课","预约","套餐","订单","通知","系统配置"] as ObjectType[]).map(o => <option key={o}>{o}</option>)}
+          {AUDIT_OBJECTS.map(o => <option key={o}>{o}</option>)}
         </Sel>
-        <DateRangePicker from={dateFrom} to={dateTo} onChange={(from, to) => { setDateFrom(from); setDateTo(to); }} />
+        <DateRangePicker from={dateFrom} to={dateTo} onChange={(from, to) => { setDateFrom(from); setDateTo(to); setPage(1); }} />
+        <button onClick={() => { setLiveOnly(!liveOnly); setPage(1); }} aria-pressed={liveOnly}
+          className={`h-9 px-3 rounded-lg border text-sm ${liveOnly ? "border-emerald-600 bg-emerald-600 text-white" : "border-stone-200 text-stone-600 hover:bg-stone-50"}`}>
+          仅本次操作 {liveCount}
+        </button>
         <div className="flex-1" />
-        <button onClick={() => { setFAction(""); setFObject(""); setDateFrom(""); setDateTo(""); }}
+        <button onClick={() => { setFAction(""); setFObject(""); setDateFrom(""); setDateTo(""); setLiveOnly(false); setPage(1); }}
           className="h-9 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-600 flex items-center gap-1.5">
           <RefreshCw className="w-3.5 h-3.5" /> 重置
         </button>
@@ -204,15 +210,15 @@ export function AuditLog() {
 
         {filtered.length === 0 ? (
           <div className="py-16 text-center">
-            <div className="text-sm text-stone-400">无匹配日志记录</div>
-            <div className="text-xs text-stone-300 mt-1">调整筛选条件后重试</div>
+            <div className="text-sm text-stone-400">{liveOnly && !liveCount ? "本次还没有操作" : "无匹配日志记录"}</div>
+            <div className="text-xs text-stone-300 mt-1">{liveOnly && !liveCount ? "预约、签到、购卡、排课等操作会即时记录在这里" : "调整筛选条件后重试"}</div>
           </div>
-        ) : filtered.map((l, idx) => (
+        ) : visible.map((l, idx) => (
           <div
             key={l.id}
             className={`grid grid-cols-[80px_80px_100px_80px_130px_148px_1fr_60px] items-center px-4 py-2.5 border-b border-stone-100 last:border-0 text-xs hover:bg-stone-50 transition-colors ${idx % 2 === 0 ? "" : "bg-stone-50/40"}`}
           >
-            <span className="font-mono text-stone-400">{l.id.slice(-4)}</span>
+            <span className="flex items-center gap-1 font-mono text-stone-400">{l.number.slice(-4)}{isLive(l) && <span className="rounded bg-emerald-50 px-1 font-sans text-[10px] text-emerald-700">本次</span>}</span>
             <span><Badge cls={actionBadge[l.actionType]}>{l.actionType}</Badge></span>
             <div>
               <div className="text-stone-700">{l.operator}</div>
@@ -220,7 +226,7 @@ export function AuditLog() {
             </div>
             <span><span className={`text-xs px-1.5 py-0.5 rounded ${objBadge[l.objectType]}`}>{l.objectType}</span></span>
             <span className="font-mono text-stone-500 truncate pr-1">{l.objectId}</span>
-            <span className="font-mono text-stone-500">{l.timestamp}</span>
+            <span className="font-mono text-stone-500">{l.timestamp.slice(0, 16)}</span>
             <span className="text-stone-600 truncate pr-2">{l.description}</span>
             <div className="flex justify-end">
               <button
@@ -236,7 +242,12 @@ export function AuditLog() {
 
         {/* Footer */}
         <div className="px-4 py-2.5 bg-stone-50 border-t border-stone-100 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-          <span className="text-xs text-stone-400">共 {filtered.length} 条记录</span>
+          <span className="text-xs text-stone-400">共 {filtered.length} 条记录 · 会员相关操作与会员详情的操作记录同步</span>
+          {pages > 1 && <div className="flex items-center gap-2 text-xs text-stone-500">
+            <button aria-label="上一页" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)} className="flex size-7 items-center justify-center rounded-lg border border-stone-200 bg-white disabled:opacity-40"><ChevronLeft className="size-3.5" /></button>
+            <span className="tabular-nums">{currentPage} / {pages}</span>
+            <button aria-label="下一页" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)} className="flex size-7 items-center justify-center rounded-lg border border-stone-200 bg-white disabled:opacity-40"><ChevronRight className="size-3.5" /></button>
+          </div>}
           <span className="text-xs text-stone-300">只读 · 审计日志不可编辑或删除</span>
         </div>
       </div>
@@ -249,7 +260,7 @@ export function AuditLog() {
 
 /* ─── Detail modal ───────────────────────────────── */
 
-function DetailModal({ log: l, onClose }: { log: LogEntry; onClose: () => void }) {
+function DetailModal({ log: l, onClose }: { log: Numbered; onClose: () => void }) {
   const hasBefore = l.before && Object.keys(l.before).length > 0;
   const hasAfter  = l.after  && Object.keys(l.after).length  > 0;
   const hasDiff   = hasBefore || hasAfter;
@@ -262,7 +273,7 @@ function DetailModal({ log: l, onClose }: { log: LogEntry; onClose: () => void }
         <div className="border-b border-stone-100 rounded-t-2xl px-6 py-5 flex items-start justify-between shrink-0">
           <div className="space-y-2">
             <div className="flex items-center gap-2">
-              <span className="font-mono text-stone-400 text-xs">{l.id}</span>
+              <span className="font-mono text-stone-400 text-xs">{l.number}</span>
               <Badge cls={actionBadge[l.actionType]}>{l.actionType}</Badge>
             </div>
             <div className="text-stone-900">{l.description}</div>
@@ -284,6 +295,7 @@ function DetailModal({ log: l, onClose }: { log: LogEntry; onClose: () => void }
             <DR label="对象类型"><span className={`text-xs px-2 py-0.5 rounded ${objBadge[l.objectType]}`}>{l.objectType}</span></DR>
             <DR label="对象 ID"><span className="font-mono text-xs text-stone-600">{l.objectId}</span></DR>
             <DR label="操作时间"><span className="font-mono text-xs">{l.timestamp}</span></DR>
+            {l.via && <DR label="操作入口">{l.via}</DR>}
             {l.ip && <DR label="来源 IP"><span className="font-mono text-xs">{l.ip}</span></DR>}
           </div>
 

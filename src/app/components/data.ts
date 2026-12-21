@@ -148,6 +148,8 @@ export type MemberActivity = {
   time: string;
   description: string;
   actor: string;
+  /** What it was done to, for 审计日志: a booking or card id. Order numbers are read from the description. */
+  ref?: string;
 };
 
 export type Instructor = {

@@ -14,8 +14,8 @@ type OrderRef = Pick<DemoOrder, "id" | "orderNo">;
 
 const stamp = () => localDateTime();
 
-export function memberActivity(description: string, actor: string): MemberActivity {
-  return { id: crypto.randomUUID(), time: stamp(), description, actor };
+export function memberActivity(description: string, actor: string, ref?: string): MemberActivity {
+  return { id: crypto.randomUUID(), time: stamp(), description, actor, ...(ref ? { ref } : {}) };
 }
 
 const orderSuffix = (order?: Pick<DemoOrder, "orderNo">) => order ? `（订单 ${order.orderNo}）` : "";

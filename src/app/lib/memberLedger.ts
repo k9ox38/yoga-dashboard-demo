@@ -183,7 +183,7 @@ export function withSeedHistory(members: Member[], orders: DemoOrder[], bookings
     for (const booking of bookings.filter((item) => item.memberId === member.id)) {
       const held = booking.benefit === "扣次 1 次" && booking.status === "已确认";
       const description = `预约课程：${classWithTime(booking)}${held ? "，冻结 1 次" : BOOKING_END[booking.status] ?? ""}`;
-      activities.push({ id: `${booking.id}-booked`, time: booking.bookedAt, description, actor: "学员自行操作" });
+      activities.push({ id: `${booking.id}-booked`, time: booking.bookedAt, description, actor: "学员自行操作", ref: booking.id });
       const product = productOf(member.cards.find((card) => card.id === booking.cardId)?.packageId);
       if (held && product) history.push({ id: `${booking.id}-held`, time: booking.bookedAt, kind: kindOf(product), card: product.name, change: "冻结 1 次", direction: "none", reason: description, actor: "学员自行操作" });
     }
