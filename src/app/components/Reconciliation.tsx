@@ -1,7 +1,8 @@
 import { useState, useMemo } from "react";
 import { useStore } from "../store-context";
 import { RefreshCw, Upload, Zap, X, Eraser, Eye, Link2, FileText } from "lucide-react";
-import { ordersRefFromDemo, type DemoReconRecord } from "../lib/demoCommerce";
+import { ordersRefFromDemo, type DemoOrder, type DemoReconRecord } from "../lib/demoCommerce";
+import { autoMatch as matchAutomatically, claimedOrders, matchWarnings } from "../lib/reconciliation";
 import { localDateTime } from "../lib/dates";
 import { DateRangePicker } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
@@ -77,27 +78,18 @@ export function Reconciliation() {
   }), [filtered]);
 
   /* Auto-match */
+  // Only when amount, channel and day all agree with an order no payment stands for yet.
   const autoMatch = () => {
-    const matched: Record<string, string> = {};
-    records.filter(r => r.matchStatus !== "未匹配").forEach(r => {
-      if (r.matchedOrderNo) matched[r.matchedOrderNo] = r.id;
-    });
-    let count = 0;
-    const next = records.map(r => {
-      if (r.matchStatus !== "未匹配") return r;
-      const order = ORDERS_REF.find(o => o.amount === r.amount && !matched[o.no]);
-      if (!order) return r;
-      matched[order.no] = r.id;
-      count++;
-      return { ...r, matchStatus: "已匹配" as MatchStatus, matchedOrderNo: order.no, matchedAmount: order.amount };
-    });
+    const { records: next, matched: count } = matchAutomatically(records, orders);
     setRecords(() => next);
-    setAutoMsg(count > 0 ? `自动匹配完成，共匹配 ${count} 条记录` : "未找到可自动匹配的记录");
+    setAutoMsg(count > 0 ? `自动匹配完成，共匹配 ${count} 条记录（金额、渠道、日期均一致）` : "未找到金额、渠道、日期均一致的订单，请手动匹配");
     setTimeout(() => setAutoMsg(""), 3500);
   };
 
   /* Manual match */
   const doManualMatch = (record: ReconRecord, orderNo: string) => {
+    // One payment per order: an order another payment stands for can't be matched again.
+    if (claimedOrders(records, record.id).has(orderNo)) return;
     const order = ORDERS_REF.find(o => o.no === orderNo);
     const status: MatchStatus = order
       ? (order.amount === record.amount ? "已匹配" : "金额不符")
@@ -242,7 +234,7 @@ export function Reconciliation() {
       {/* Modals */}
       {modal.kind === "import"       && <ImportModal onClose={() => setModal({ kind: "none" })} onSubmit={doImport} />}
       {modal.kind === "detail"       && <DetailModal record={modal.record} onClose={() => setModal({ kind: "none" })} onMatchClick={() => setModal({ kind: "manual_match", record: modal.record })} />}
-      {modal.kind === "manual_match" && <ManualMatchModal record={modal.record} orders={ORDERS_REF} onClose={() => setModal({ kind: "none" })} onSubmit={(no) => doManualMatch(modal.record, no)} />}
+      {modal.kind === "manual_match" && <ManualMatchModal record={modal.record} orders={ORDERS_REF} fullOrders={orders} claimed={claimedOrders(records, modal.record.id)} onClose={() => setModal({ kind: "none" })} onSubmit={(no) => doManualMatch(modal.record, no)} />}
     </div>
   );
 }
@@ -363,16 +355,19 @@ function DetailModal({ record: r, onClose, onMatchClick }: {
 
 /* ─── Manual match modal ─────────────────────────── */
 
-function ManualMatchModal({ record: r, orders: ORDERS_REF, onClose, onSubmit }: {
-  record: ReconRecord; orders: Array<{ no: string; amount: number }>; onClose: () => void; onSubmit: (orderNo: string) => void;
+function ManualMatchModal({ record: r, orders: ORDERS_REF, fullOrders, claimed, onClose, onSubmit }: {
+  record: ReconRecord; orders: Array<{ no: string; amount: number }>; fullOrders: DemoOrder[]; claimed: Map<string, string>; onClose: () => void; onSubmit: (orderNo: string) => void;
 }) {
   const [orderNo, setOrderNo] = useState(r.matchedOrderNo ?? "");
   const [err, setErr] = useState("");
 
   const previewOrder = ORDERS_REF.find(o => o.no === orderNo.trim());
+  const fullOrder = fullOrders.find(o => o.orderNo === orderNo.trim());
+  const warnings = fullOrder ? matchWarnings(r, fullOrder) : [];
 
   const handle = () => {
     if (!orderNo.trim()) { setErr("请输入订单号"); return; }
+    if (claimed.has(orderNo.trim())) { setErr(`该订单已被流水 ${claimed.get(orderNo.trim())} 匹配，一笔订单只能对应一笔流水`); return; }
     onSubmit(orderNo.trim());
   };
 
@@ -391,7 +386,7 @@ function ManualMatchModal({ record: r, orders: ORDERS_REF, onClose, onSubmit }: 
           <Sel value={orderNo} onChange={(v) => { setOrderNo(v); setErr(""); }} full>
             <option value="">— 选择或输入订单 —</option>
             {ORDERS_REF.map(o => (
-              <option key={o.no} value={o.no}>{o.no}（¥{o.amount}）</option>
+              <option key={o.no} value={o.no} disabled={claimed.has(o.no)}>{o.no}（¥{o.amount}）{claimed.has(o.no) ? ` · 已被 ${claimed.get(o.no)} 匹配` : ""}</option>
             ))}
           </Sel>
         </MF>
@@ -407,6 +402,12 @@ function ManualMatchModal({ record: r, orders: ORDERS_REF, onClose, onSubmit }: 
               ? `✓ 金额匹配：订单金额 ¥${previewOrder.amount.toLocaleString()}，匹配后状态将变为「已匹配」`
               : `⚠ 金额不符：订单金额 ¥${previewOrder.amount.toLocaleString()}，差异 ${(r.amount - previewOrder.amount).toLocaleString()} 元，匹配后状态将变为「金额不符」`
             }
+          </div>
+        )}
+        {warnings.length > 0 && (
+          <div className="px-4 py-3 rounded-lg border border-amber-200 bg-amber-50 text-xs leading-5 text-amber-800">
+            {warnings.map((warning) => <div key={warning}>⚠ {warning}</div>)}
+            <div className="mt-1 text-amber-700">请确认后再匹配。</div>
           </div>
         )}
       </div>

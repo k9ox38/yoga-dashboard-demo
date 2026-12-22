@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { demoOrders, demoReconRecords, type DemoOrder, type DemoReconRecord } from "../demoCommerce";
+import { RECON_CHANNEL, autoMatch, claimedOrders, matchWarnings } from "../reconciliation";
+
+const order = (orderNo: string, payChannel: DemoOrder["payChannel"], actualAmount: number, paidAt: string, status: DemoOrder["status"] = "已支付") =>
+  ({ ...demoOrders[0], id: orderNo, orderNo, payChannel, actualAmount, paidAt, createdAt: paidAt, status }) as DemoOrder;
+const payment = (id: string, channel: DemoReconRecord["channel"], amount: number, tradeTime: string, matched?: { orderNo: string; status?: DemoReconRecord["matchStatus"] }) =>
+  ({ id, channel, channelTradeNo: `T-${id}`, amount, currency: "CNY", tradeTime, matchStatus: matched?.status ?? (matched ? "已匹配" : "未匹配"), matchedOrderNo: matched?.orderNo, rawData: "" }) as DemoReconRecord;
+
+describe("对账管理's sample records", () => {
+  it("never match two payments to one order", () => {
+    const orderNos = demoReconRecords.filter((record) => record.matchStatus !== "未匹配").map((record) => record.matchedOrderNo);
+    expect(new Set(orderNos).size).toBe(orderNos.length);
+  });
+
+  it("match each payment to an order on the same channel and day", () => {
+    for (const record of demoReconRecords.filter((item) => item.matchedOrderNo)) {
+      const matched = demoOrders.find((item) => item.orderNo === record.matchedOrderNo)!;
+      expect(RECON_CHANNEL[matched.payChannel], record.channelTradeNo).toBe(record.channel);
+      expect((matched.paidAt ?? matched.createdAt).slice(0, 10), record.channelTradeNo).toBe(record.tradeTime.slice(0, 10));
+    }
+  });
+
+  it("count 7 matched, 6 unmatched and 2 with the wrong amount; 孙菲's short bank transfer is one", () => {
+    const count = (status: DemoReconRecord["matchStatus"]) => demoReconRecords.filter((record) => record.matchStatus === status).length;
+    expect([count("已匹配"), count("未匹配"), count("金额不符")]).toEqual([7, 6, 2]);
+    const short = demoReconRecords.find((record) => record.channelTradeNo === "BANK-DEMO-MISMATCH")!;
+    expect(demoOrders.find((item) => item.orderNo === short.matchedOrderNo)).toMatchObject({ userName: "孙菲", packageName: "季卡", status: "待支付", actualAmount: 1800 });
+  });
+});
+
+describe("自动匹配", () => {
+  const orders = [
+    order("WX-1219", "微信支付", 680, "2026-12-19 10:35:00"),
+    order("WX-1219-LATE", "微信支付", 680, "2026-12-19 18:00:00"),
+    order("WX-1215", "微信支付", 680, "2026-12-15 10:00:00"),
+    order("BANK-UNPAID", "银行卡", 1800, "2026-12-19 09:00:00", "待支付"),
+    order("WX-1800", "微信支付", 1800, "2026-12-19 09:00:00"),
+    order("CASH-TAKEN", "现金", 2200, "2026-12-21 14:00:00"),
+  ];
+
+  it("pairs a payment only with a paid order of the same amount, channel and day, the nearest in time", () => {
+    const records = [
+      payment("a", "微信支付", 680, "2026-12-19 11:34:00"),
+      payment("b", "微信支付", 680, "2026-12-19 17:30:00"),
+      payment("c", "微信支付", 680, "2026-12-19 20:00:00"),
+      payment("d", "银行", 1800, "2026-12-19 09:05:00"),
+      payment("e", "现金", 2200, "2026-12-21 14:00:00"),
+      payment("taken", "现金", 2200, "2026-12-21 13:59:00", { orderNo: "CASH-TAKEN" }),
+    ];
+    const result = autoMatch(records, orders);
+    expect(result.matched).toBe(2);
+    expect(Object.fromEntries(result.records.map((record) => [record.id, record.matchedOrderNo ?? null]))).toEqual({
+      a: "WX-1219", b: "WX-1219-LATE", c: null, d: null, e: null, taken: "CASH-TAKEN",
+    });
+  });
+
+  it("leaves 已匹配 and 金额不符 payments alone", () => {
+    const records = [payment("short", "银行", 1750, "2026-12-19 09:05:00", { orderNo: "BANK-UNPAID", status: "金额不符" })];
+    expect(autoMatch(records, orders)).toEqual({ records, matched: 0 });
+  });
+});
+
+describe("手动匹配", () => {
+  it("knows which orders another payment already stands for", () => {
+    const records = [payment("x", "现金", 680, "2026-12-01 10:00:00", { orderNo: "O-1" }), payment("y", "其他", 680, "2026-12-02 10:00:00")];
+    expect([...claimedOrders(records)]).toEqual([["O-1", "T-x"]]);
+    expect(claimedOrders(records, "x").size).toBe(0);
+  });
+
+  it("warns about a different channel, day or an unpaid order, and not when all agree", () => {
+    const record = payment("w", "微信支付", 1750, "2026-12-16 20:10:00");
+    expect(matchWarnings(record, order("B", "银行卡", 1800, "2026-12-16 16:05:00", "待支付"))).toEqual(["渠道不同：流水为微信支付，订单为银行卡", "订单状态为「待支付」，尚未确认收款"]);
+    expect(matchWarnings(record, order("W", "微信支付", 1750, "2026-12-15 10:00:00"))).toEqual(["日期不同：流水 2026-12-16，订单 2026-12-15"]);
+    expect(matchWarnings(record, order("OK", "微信支付", 1750, "2026-12-16 20:00:00"))).toEqual([]);
+  });
+});

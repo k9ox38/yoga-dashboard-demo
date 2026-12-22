@@ -386,7 +386,8 @@ const RECON_SPECS: ReconSpec[] = [
   { id: "r03", channel: "微信支付", channelTradeNo: "4200002234567895", amount: 680, dayOffset: -3, time: "11:34:20", matchStatus: "未匹配" },
   { id: "r04", channel: "银行", channelTradeNo: "BANK-DEMO-UNMATCH", amount: 1800, dayOffset: -3, time: "09:05:00", matchStatus: "未匹配" },
   { id: "r05", channel: "微信支付", channelTradeNo: "4200002234567892", amount: 660, dayOffset: -14, time: "10:15:55", matchStatus: "金额不符", matchedOrderId: "o05", matchedAmount: 680 },
-  { id: "r06", channel: "银行", channelTradeNo: "BANK-DEMO-MISMATCH", amount: 1750, dayOffset: -12, time: "14:30:00", matchStatus: "金额不符", matchedOrderId: "o10", matchedAmount: 1500 },
+  // 孙菲 transferred ¥1,750 for her ¥1,800 季卡 (o03, by bank), so the order is still 待支付.
+  { id: "r06", channel: "银行", channelTradeNo: "BANK-DEMO-MISMATCH", amount: 1750, dayOffset: -6, time: "16:10:00", matchStatus: "金额不符", matchedOrderId: "o03", matchedAmount: 1800 },
   { id: "r07", channel: "微信支付", channelTradeNo: "4200002234567893", amount: 1100, dayOffset: -16, time: "08:44:52", matchStatus: "已匹配", matchedOrderId: "o06", matchedAmount: 1100 },
   { id: "r08", channel: "微信支付", channelTradeNo: "4200002234567894", amount: 2000, dayOffset: -19, time: "19:33:48", matchStatus: "已匹配", matchedOrderId: "o07", matchedAmount: 2000 },
   { id: "r09", channel: "现金", channelTradeNo: "CASH-DEMO-002", amount: 680, dayOffset: -23, time: "10:22:00", matchStatus: "已匹配", matchedOrderId: "o08", matchedAmount: 680 },
@@ -394,8 +395,9 @@ const RECON_SPECS: ReconSpec[] = [
   { id: "r11", channel: "现金", channelTradeNo: "CASH-DEMO-UNMATCH", amount: 2200, dayOffset: -1, time: "14:00:00", matchStatus: "未匹配" },
   { id: "r12", channel: "银行", channelTradeNo: "BANK-DEMO-001", amount: 1500, dayOffset: -35, time: "07:09:12", matchStatus: "已匹配", matchedOrderId: "o10", matchedAmount: 1500 },
   { id: "r13", channel: "微信支付", channelTradeNo: "4200002234567899", amount: 1200, dayOffset: -5, time: "16:22:33", matchStatus: "未匹配" },
-  { id: "r14", channel: "其他", channelTradeNo: "OTH-DEMO-001", amount: 680, dayOffset: -7, time: "10:00:00", matchStatus: "已匹配", matchedOrderId: "o08", matchedAmount: 680 },
-  { id: "r15", channel: "微信支付", channelTradeNo: "4200002234567897", amount: 1750, dayOffset: -6, time: "20:10:00", matchStatus: "金额不符", matchedOrderId: "o03", matchedAmount: 1800 },
+  // Payments with no order on the studio's side yet: for a person to look into.
+  { id: "r14", channel: "其他", channelTradeNo: "OTH-DEMO-001", amount: 680, dayOffset: -7, time: "10:00:00", matchStatus: "未匹配" },
+  { id: "r15", channel: "微信支付", channelTradeNo: "4200002234567897", amount: 1750, dayOffset: -6, time: "20:10:00", matchStatus: "未匹配" },
 ];
 
 export function buildDemoReconRecords(orders: DemoOrder[] = demoOrders, today: Date = new Date()): DemoReconRecord[] {
