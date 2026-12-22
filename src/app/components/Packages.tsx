@@ -151,18 +151,21 @@ function CardsTab({ cards, members }: { cards: UserCard[]; members: Member[] }) 
     <section className={`${cardClass} overflow-visible`}>
       <div className="border-b border-stone-200 px-5 py-4"><h2 className="font-semibold text-stone-900">用户卡包</h2></div>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[920px] text-left text-sm">
-          <thead className="bg-stone-50 text-stone-600"><tr>{["会员", "月卡 / 季卡", "私教课时", "最近购买", "操作"].map((item) => <th key={item} className="px-5 py-3 font-medium">{item}</th>)}</tr></thead>
+        <table className="w-full min-w-[1100px] text-left text-sm">
+          <thead className="bg-stone-50 text-stone-600"><tr>{["会员", "月卡 / 季卡", "小班课时包", "私教课时", "最近购买", "操作"].map((item) => <th key={item} className="px-5 py-3 font-medium">{item}</th>)}</tr></thead>
           <tbody>{visible.map((member) => {
             const memberCards = cardsFor(member.id);
             const pass = memberCards.find((card) => card.product.type === "pass");
             const privateCard = memberCards.find((card) => card.product.scope === "private");
+            // 小班课 class packs, newest first; a refunded one is no longer the member's.
+            const groupPacks = memberCards.filter((card) => card.product.type === "class_pack" && card.product.scope !== "private" && !card.refunded);
             const activeCard = memberCards.find((card) => cardStatus(card, card.product) === "生效中");
             const extensionCard = pass && cardStatus(pass, pass.product) === "生效中" ? pass : undefined;
             const adjustCard = privateCard && !privateCard.refunded ? privateCard : undefined;
             return <tr key={member.id} className="h-16 border-t border-stone-100 hover:bg-stone-50/70">
               <td className="px-5"><div className="font-semibold text-stone-900">{member.name}</div><div className="mt-0.5 text-xs text-stone-400">{member.phone}</div></td>
               <td className="px-5">{pass ? <CardCell card={pass} /> : <span className="text-stone-400">—</span>}</td>
+              <td className="px-5">{groupPacks.length ? <div className="space-y-1.5 py-2">{groupPacks.map((card) => <CardCell key={card.id} card={card} />)}</div> : <span className="text-stone-400">—</span>}</td>
               <td className="px-5">{privateCard ? <CardCell card={privateCard} /> : <span className="text-stone-400">—</span>}</td>
               <td className="px-5 text-stone-600">{memberCards[0]?.purchasedAt ?? "—"}</td>
               <td className="relative px-5"><TextActions actions={[["详情", () => setDetail(member)], ["更多", () => setMenuId(menuId === member.id ? null : member.id)]]} />
@@ -188,7 +191,7 @@ function CardsTab({ cards, members }: { cards: UserCard[]; members: Member[] }) 
 
 function CardCell({ card }: { card: UserCard }) {
   const status = cardStatus(card, card.product);
-  const detail = card.product.type === "pass" ? (card.expireAt ? `至 ${card.expireAt}` : "购买后待激活") : `${card.remainingSessions ?? 0} 次可用`;
+  const detail = card.product.type === "pass" ? (card.expireAt ? `至 ${card.expireAt}` : "购买后待激活") : `${card.remainingSessions ?? 0} 次可用${card.heldSessions ? ` · 冻结 ${card.heldSessions} 次` : ""}`;
   return <div><div className="flex items-center gap-2"><span className="font-medium text-stone-800">{card.product.name}</span><Badge className={status === "生效中" ? "bg-emerald-50 text-emerald-700" : "bg-stone-100 text-stone-500"}>{card.frozen ? "已冻结" : status}</Badge></div><div className="mt-0.5 text-xs text-stone-400">{detail}</div></div>;
 }
 

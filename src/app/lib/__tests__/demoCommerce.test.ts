@@ -67,10 +67,9 @@ describe("member seed status agreement", () => {
     const today = localDate();
     for (const member of members) {
       expect(member.monthlyStatus).toBe(computeMonthlyStatus(member, today));
-      const pass = member.cards.find((card) => card.packageId === member.monthlyPackageId);
-      if (pass?.expireAt) {
-        expect(member.expiry).toBe(pass.expireAt);
-      }
+      // The member's pass runs to the last day of their newest term (a renewal, when they hold one).
+      const ends = member.cards.filter((card) => card.packageId === member.monthlyPackageId && card.expireAt).map((card) => card.expireAt!).sort();
+      if (ends.length) expect(member.expiry, member.name).toBe(ends[ends.length - 1]);
     }
   });
 });

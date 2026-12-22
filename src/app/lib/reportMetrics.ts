@@ -242,6 +242,8 @@ export type PrepaidMember = {
   /** Days left on active passes, renewals included; undefined while the only pass waits to be activated. */
   passDaysLeft?: number;
   passPending: boolean;
+  /** Pass cards holding value: the current term, a renewal bought ahead, or one waiting to start. */
+  passCards: number;
   passValue: number;
   packSessions: number;
   /** Unrounded, like privateValue. */
@@ -267,6 +269,7 @@ export function prepaidByMember(members: Member[], packages: PackageProduct[], t
       let passDaysLeft: number | undefined;
       let passPending = false;
       let passName: string | undefined;
+      let passCardCount = 0;
       // Each pass card is valued over its own window, so a renewal that starts when the current
       // pass ends counts in full. Refunded, expired and frozen passes count for nothing.
       const passCards = member.cards
@@ -284,6 +287,7 @@ export function prepaidByMember(members: Member[], packages: PackageProduct[], t
           passValue += (pass.price * days) / pass.validDays;
         } else continue;
         passName ??= pass.name;
+        passCardCount += 1;
       }
       if (passDaysLeft != null) passPending = false;
       // 小班课 class packs: classes not yet used (booked ones included) at the pack's price per class.
@@ -295,7 +299,7 @@ export function prepaidByMember(members: Member[], packages: PackageProduct[], t
         packValue += (pack.price / pack.sessions) * left;
       }
       if (!privateSessions && !passName && !packSessions) return [];
-      return [{ id: member.id, name: member.name, privateSessions, privateValue, passName, passDaysLeft, passPending, passValue, packSessions, packValue, total: privateValue + passValue + packValue }];
+      return [{ id: member.id, name: member.name, privateSessions, privateValue, passName, passDaysLeft, passPending, passCards: passCardCount, passValue, packSessions, packValue, total: privateValue + passValue + packValue }];
     })
     .sort((a, b) => b.total - a.total);
 }
@@ -314,7 +318,8 @@ export function prepaidBalance(members: Member[], packages: PackageProduct[], to
     total: privateValue + passValue + packValue,
     privateSessions: rows.reduce((sum, row) => sum + row.privateSessions, 0),
     privateValue,
-    activePasses: rows.filter((row) => row.passName).length,
+    // Cards, not members: a member with a renewal bought ahead holds two.
+    activePasses: rows.reduce((sum, row) => sum + row.passCards, 0),
     passValue,
     packSessions: rows.reduce((sum, row) => sum + row.packSessions, 0),
     packValue,

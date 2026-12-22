@@ -290,7 +290,7 @@ const memberSeeds: MemberSeed[] = [
   { id: "M000146", name: "宋怡", phone: "187****2398", wechat: true, monthlyStatus: "有效", expiryDays: 12, privateRemaining: 7, frozen: 0, lastClassDays: -4, joinedAt: "2026-04-05" },
   { id: "M000147", name: "冯露", phone: "134****8870", wechat: true, monthlyStatus: "即将到期", expiryDays: 6, privateRemaining: 2, frozen: 1, lastClassDays: -1, joinedAt: "2026-07-23" },
   { id: "M000148", name: "陆雪", phone: "158****4602", wechat: false, monthlyStatus: "暂无月卡", privateRemaining: 0, frozen: 0, joinedAt: "2026-10-25" },
-  { id: "M000149", name: "蒋雯", phone: "153****7194", wechat: true, monthlyStatus: "有效", expiryDays: 30, privateRemaining: 5, frozen: 0, lastClassDays: -7, joinedAt: "2026-03-28" },
+  { id: "M000149", name: "蒋雯", phone: "153****7194", wechat: true, monthlyStatus: "有效", expiryDays: 29, privateRemaining: 5, frozen: 0, lastClassDays: -7, joinedAt: "2026-03-28" },
   { id: "M000150", name: "曹琳", phone: "180****3456", wechat: true, monthlyStatus: "待激活", privateRemaining: 0, frozen: 0, joinedAt: "2026-10-27" },
   { id: "M000151", name: "邓欣", phone: "136****9018", wechat: false, monthlyStatus: "已到期", expiryDays: -43, privateRemaining: 4, frozen: 0, lastClassDays: -45, joinedAt: "2025-09-17" },
   { id: "M000152", name: "叶青", phone: "178****5243", wechat: true, monthlyStatus: "有效", expiryDays: 62, privateRemaining: 9, frozen: 1, lastClassDays: -1, joinedAt: "2026-02-25" },
@@ -311,6 +311,12 @@ export const members: Member[] = memberSeeds.map((seed) => {
   const monthlyActivatedAt = awaitingActivation || !hasPassIntent ? undefined : seed.joinedAt;
   // A member with no private sessions, free or held, never bought a private pack, so has no card for one.
   const hasPrivatePack = seed.privateRemaining > 0 || seed.frozen > 0;
+  // A pass runs validDays days counting today at most; a pass with longer left is the current term plus
+  // the renewal already bought for the next (王蕾's 月卡 has 40 days: 11 on this term, 30 on the next).
+  const passId = ["M000140", "M000143", "M000152"].includes(seed.id) ? "p5" : "p4";
+  const validDays = packageProducts.find((product) => product.id === passId)?.validDays ?? 30;
+  const terms = monthlyActivatedAt && typeof seed.expiryDays === "number" ? Math.max(1, Math.ceil((seed.expiryDays + 1) / validDays)) : 1;
+  const termEnd = (term: number) => (expiry ? addDays(seed.expiryDays! - (terms - 1 - term) * validDays) : undefined);
   const base = {
     ...seed,
     expiry,
@@ -329,17 +335,18 @@ export const members: Member[] = memberSeeds.map((seed) => {
     privateRefunded: false,
     benefitLog: [],
     cards: [
-      ...(hasPassIntent ? [{
-        id: `${seed.id}-pass`,
-        packageId: ["M000140", "M000143", "M000152"].includes(seed.id) ? "p5" : "p4",
-        expireAt: expiry,
-        purchasedAt: monthlyPurchasedAt ?? seedToday,
-        activatedAt: monthlyActivatedAt,
+      ...(hasPassIntent ? Array.from({ length: terms }, (_, term) => ({
+        id: term ? `${seed.id}-pass-renewal-${term}` : `${seed.id}-pass`,
+        packageId: passId,
+        expireAt: termEnd(term),
+        // A renewal was bought a few days ago, before its term starts (王蕾's on 订单 o02's day).
+        purchasedAt: term ? addDays(-(3 + term)) : monthlyPurchasedAt ?? seedToday,
+        activatedAt: term ? addDays(-(3 + term)) : monthlyActivatedAt,
         ...(monthlyActivatedAt ? {} : { startsOnFirstClass: true }),
         frozen: false,
         refunded: false,
         activities: [],
-      }] : []),
+      })) : []),
       ...(hasPrivatePack ? [{
         id: `${seed.id}-private`,
         packageId: "p6",

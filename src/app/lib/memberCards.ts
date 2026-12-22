@@ -28,15 +28,17 @@ export function grantCard(
 ): Member {
   const isPass = product.type === "pass";
   const isPrivate = product.scope === "private";
-  // A renewal starts when the current pass ends.
-  const expiryBase = isPass && member.expiry && member.expiry > today ? member.expiry : today;
+  // A card runs validDays days counting its first (a 月卡 bought 12-22 runs to 01-20). A renewal
+  // starts the day after the current pass's last day, so it adds exactly validDays days.
+  const renewsAfter = isPass && member.expiry && member.expiry >= today ? member.expiry : undefined;
+  const lastDay = (days: number) => (renewsAfter ? addDays(renewsAfter, days) : addDays(today, days - 1));
   const card: MemberCard = {
     id: `${member.id}-${product.id}-${crypto.randomUUID().slice(0, 8)}`,
     packageId: product.id,
     ...(order ? { orderId: order.id } : {}),
     remainingSessions: product.type === "class_pack" ? product.sessions ?? 0 : undefined,
     totalSessions: product.type === "class_pack" ? product.sessions ?? 0 : undefined,
-    expireAt: product.validDays ? addDays(expiryBase, product.validDays) : undefined,
+    expireAt: product.validDays ? lastDay(product.validDays) : undefined,
     purchasedAt: today,
     activatedAt: today,
     frozen: false,
@@ -158,7 +160,7 @@ export function withOrderCards(members: Member[], orders: DemoOrder[], packages:
       orderId: order.id,
       remainingSessions: sessions - used,
       totalSessions: sessions,
-      expireAt: product.validDays ? addDays(day, product.validDays) : undefined,
+      expireAt: product.validDays ? addDays(day, product.validDays - 1) : undefined,
       purchasedAt: day,
       activatedAt: day,
       frozen: false,
@@ -415,7 +417,8 @@ export function withPassActivation(
   const activatedAt = bookings
     .filter((booking) => booking.memberId === member.id && booking.benefit === "月卡权益" && booking.status === "已签到" && booking.date >= current.purchasedAt)
     .reduce<string | undefined>((first, booking) => !first || booking.date < first ? booking.date : first, undefined);
-  const expireAt = activatedAt ? addDays(activatedAt, validDays) : undefined;
+  // validDays days counting the first class's day, the same span as a pass that starts when bought.
+  const expireAt = activatedAt ? addDays(activatedAt, validDays - 1) : undefined;
   if (current.activatedAt === activatedAt && current.expireAt === expireAt) return member;
   const next = {
     ...member,

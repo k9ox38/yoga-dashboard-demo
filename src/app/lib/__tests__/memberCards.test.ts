@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, members, packageProducts, reservations, type Member, type Reservation } from "../../components/data";
 import { demoOrders } from "../demoCommerce";
 import { isMonthlyBookable, privateStatus } from "../cardStatus";
-import { addDays, localDate } from "../dates";
+import { addDays, daysBetween, localDate } from "../dates";
 import { atRiskMembers, prepaidBalance, prepaidByMember, recentlyActiveMembers } from "../reportMetrics";
 import { alreadyBooked, applyBookingStatus, bookingEligibility, canBookClass, cardForOrder, chargeForBooking, grantCard, groupPackFor, lastClassDate, passActivationText, refundCard, withOrderCards, withPassActivation } from "../memberCards";
 import { recognitionOn } from "../recognition";
@@ -42,18 +42,30 @@ describe("paying an order gives the member its card", () => {
 
 describe("refunding an order ends its card", () => {
   it("refunding the only 月卡 leaves the member with no pass and nothing prepaid on it", () => {
-    const o02 = order("o02");
-    const before = member(o02.memberId);
-    const card = cardForOrder(before, o02)!;
-    expect(card.packageId).toBe("p4");
-    const after = refundCard(before, card.id, packageProducts, { ...opts, order: o02, amount: o02.actualAmount });
+    const before = member("M000148"); // 陆雪 holds no card
+    const bought = grantCard(before, pkg("p4"), { ...opts, order: { id: "x0", orderNo: "ORD-X0" } });
+    const card = bought.cards[0];
+    expect(card.expireAt).toBe(addDays(today, 29));
+    const after = refundCard(bought, card.id, packageProducts, { ...opts, order: { orderNo: "ORD-X0" }, amount: 680 });
     expect(after.cards.find((item) => item.id === card.id)?.refunded).toBe(true);
     expect(after.monthlyStatus).toBe("暂无月卡");
     expect(after.expiry).toBeUndefined();
     expect(isMonthlyBookable(after, today)).toBe(false);
     expect(prepaidByMember(replace(members, after), packageProducts, today).find((row) => row.id === before.id)?.passName).toBeUndefined();
-    expect(after.activities[0].description).toContain(o02.orderNo);
+    expect(after.activities[0].description).toContain("ORD-X0");
     expect(refundCard(after, card.id, packageProducts, opts)).toBe(after);
+  });
+
+  it("refunding 王蕾's 12-18 renewal hands back to the 月卡 she is on now", () => {
+    const o02 = order("o02");
+    const before = member(o02.memberId);
+    const card = cardForOrder(before, o02)!;
+    expect(card.id).toBe(`${before.id}-pass-renewal-1`);
+    const current = before.cards.find((item) => item.id === `${before.id}-pass`)!;
+    const after = refundCard(before, card.id, packageProducts, { ...opts, order: o02, amount: o02.actualAmount });
+    expect(after.expiry).toBe(current.expireAt);
+    expect(isMonthlyBookable(after, today)).toBe(true);
+    expect(balance(replace(members, after)).passValue).toBeCloseTo(balance(members).passValue - 680);
   });
 
   it("refunding a renewal hands back to the pass it extended", () => {
@@ -81,7 +93,8 @@ describe("refunding an order ends its card", () => {
   it("finds an older order's card by package, but never a card another order owns", () => {
     const before = member("M000134");
     const withOther = grantCard(before, pkg("p4"), { ...opts, order: { id: "other", orderNo: "ORD-OTHER" } });
-    expect(cardForOrder(withOther, order("o02"))?.id).toBe(`${before.id}-pass`);
+    // 王蕾's 12-18 order bought the renewal of her 月卡, her newest card no order owns.
+    expect(cardForOrder(withOther, order("o02"))?.id).toBe(`${before.id}-pass-renewal-1`);
     expect(cardForOrder(withOther, { id: "none", packageId: "p2" })).toBeUndefined();
     expect(cardForOrder(undefined, order("o02"))).toBeUndefined();
   });
@@ -284,9 +297,9 @@ describe("a 待激活 pass starts at the member's first class", () => {
 
   it("签到 starts it on the class's day for 30 days, and 撤销签到 puts it back to 待激活", () => {
     const started = start(chenYue, [booking("a", today, "已签到")]);
-    expect(passCard(started)).toMatchObject({ activatedAt: today, expireAt: addDays(today, 30) });
-    expect(started).toMatchObject({ monthlyActivatedAt: today, expiry: addDays(today, 30), monthlyStatus: "有效" });
-    expect(passActivationText(chenYue, started)).toBe(`首次签到，月卡激活：自 ${today} 起，有效期至 ${addDays(today, 30)}`);
+    expect(passCard(started)).toMatchObject({ activatedAt: today, expireAt: addDays(today, 29) });
+    expect(started).toMatchObject({ monthlyActivatedAt: today, expiry: addDays(today, 29), monthlyStatus: "有效" });
+    expect(passActivationText(chenYue, started)).toBe(`首次签到，月卡激活：自 ${today} 起，有效期至 ${addDays(today, 29)}`);
 
     const undone = start(started, [booking("a", today, "已确认")]);
     expect(passCard(undone)).toMatchObject({ activatedAt: undefined, expireAt: undefined });
@@ -307,8 +320,8 @@ describe("a 待激活 pass starts at the member's first class", () => {
     const second = booking("b", addDays(today, -2), "已签到");
     expect(start(bought, [beforePurchase, second, first]).monthlyActivatedAt).toBe(addDays(today, -5));
     const moved = start(bought, [beforePurchase, second, { ...first, status: "已确认" }]);
-    expect(moved).toMatchObject({ monthlyActivatedAt: addDays(today, -2), expiry: addDays(today, 28) });
-    expect(passActivationText(start(bought, [first, second]), moved)).toBe(`月卡起算日改为 ${addDays(today, -2)} 起，有效期至 ${addDays(today, 28)}`);
+    expect(moved).toMatchObject({ monthlyActivatedAt: addDays(today, -2), expiry: addDays(today, 27) });
+    expect(passActivationText(start(bought, [first, second]), moved)).toBe(`月卡起算日改为 ${addDays(today, -2)} 起，有效期至 ${addDays(today, 27)}`);
   });
 
   it("leaves a pass that started when it was bought alone", () => {
@@ -324,14 +337,15 @@ describe("a 待激活 pass starts at the member's first class", () => {
     expect(start(renewed, [booking("a", today, "已签到")])).toBe(renewed);
   });
 
-  it("预收余额 keeps its full price on the day it starts; it earns from the next day, 1/30 a day", () => {
+  it("预收余额 keeps its full price until it starts; it earns 1/30 a day from its first day", () => {
     const started = start(chenYue, [booking("a", today, "已签到")]);
     const passValue = (list: Member[], day: string) => prepaidByMember(list, packageProducts, day).find((row) => row.id === chenYue.id)?.passValue;
     expect(passValue([chenYue], today)).toBe(680);
     expect(passValue([started], today)).toBe(680);
     const source = (list: Member[]) => ({ members: list, packages: packageProducts, reservations: [], sessions: classSessions, templates: classTemplates });
-    expect(recognitionOn(today, source([started])).passes.amount).toBe(0);
-    expect(recognitionOn(addDays(today, 1), source([started])).passes.amount).toBeCloseTo(680 / 30);
+    expect(recognitionOn(today, source([started])).passes.amount).toBeCloseTo(680 / 30);
+    expect(recognitionOn(addDays(today, 29), source([started])).passes.amount).toBeCloseTo(680 / 30);
+    expect(recognitionOn(addDays(today, 30), source([started])).passes.amount).toBe(0);
     expect(recognitionOn(addDays(today, 1), source([chenYue])).passes.amount).toBe(0);
   });
 });
@@ -436,5 +450,41 @@ describe("every seat on 排课 has a member's name", () => {
     for (const member of seeded.filter((item) => item.monthlyStatus === "待激活")) {
       expect(seats.filter((booking) => booking.memberId === member.id && booking.benefit === "月卡权益"), member.name).toEqual([]);
     }
+  });
+});
+
+describe("a pass runs validDays days, counting its first (rule A)", () => {
+  const seeded = withOrderCards(members, demoOrders, packageProducts, today);
+  const passes = (who: Member) => who.cards.filter((card) => pkg(card.packageId).type === "pass" && !card.refunded);
+
+  it("a 月卡 bought today runs 30 days counting today, and earns on each of them", () => {
+    const bought = grantCard(member("M000148"), pkg("p4"), opts);
+    expect(bought.expiry).toBe(addDays(today, 29));
+    const source = { members: [bought], packages: packageProducts, reservations: [], sessions: classSessions, templates: classTemplates };
+    const usable = Array.from({ length: 35 }, (_, day) => addDays(today, day)).filter((day) => isMonthlyBookable(bought, day));
+    const earning = Array.from({ length: 35 }, (_, day) => addDays(today, day)).filter((day) => recognitionOn(day, source).passes.cards === 1);
+    expect(usable).toEqual(earning);
+    expect(earning).toHaveLength(30);
+    expect(earning[0]).toBe(today);
+  });
+
+  it("a renewal adds 30 days after the current pass's last day", () => {
+    const start = member("M000128");
+    expect(grantCard(start, pkg("p4"), opts).expiry).toBe(addDays(start.expiry!, 30));
+  });
+
+  it("every running pass earns today, and no single card runs longer than its term", () => {
+    const running = seeded.filter((who) => isMonthlyBookable(who, today));
+    const source = { members: seeded, packages: packageProducts, reservations, sessions: classSessions, templates: classTemplates };
+    expect(recognitionOn(today, source).passes.cards).toBe(running.length);
+    for (const who of seeded) {
+      for (const card of passes(who).filter((item) => item.activatedAt && item.expireAt)) {
+        const days = daysBetween(today, card.expireAt!) + 1;
+        const term = pkg(card.packageId).validDays!;
+        // The current term has at most its validDays left; a renewal not yet started has exactly one term ahead of it.
+        expect(days <= term || card.id.includes("renewal"), `${who.name} ${card.id}`).toBe(true);
+      }
+    }
+    expect(passes(seeded.find((who) => who.name === "王蕾")!).map((card) => card.expireAt)).toEqual([addDays(today, 10), addDays(today, 40)]);
   });
 });

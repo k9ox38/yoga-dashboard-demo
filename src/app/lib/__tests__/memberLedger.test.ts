@@ -72,7 +72,7 @@ describe("权益流水 follows what happens to the cards", () => {
     const checkedIn = { memberId: start.id, date: today, status: "已签到" as const, benefit: "月卡权益" as const };
     const active = withPassActivation(start, [checkedIn], packageProducts, today);
     const logged = withPassUse(withBenefitLog(start, active, packageProducts, note), packageProducts, false, note);
-    const until = `有效期至 ${addDays(today, 30)}`;
+    const until = `有效期至 ${addDays(today, 29)}`;
     expect(logged.benefitLog.slice(0, 2).map(line)).toEqual([["月卡", "上课 1 节", until], ["月卡", "激活", until]]);
     const undone = withPassActivation(logged, [], packageProducts, today);
     expect(benefitChanges(logged, undone, packageProducts, note).map(line)).toEqual([["月卡", "恢复待激活", "待激活"]]);
@@ -86,7 +86,7 @@ describe("权益流水 follows what happens to the cards", () => {
     const refunded = withBenefitLog(bought, refundCard(bought, bought.cards[0].id, packageProducts, opts), packageProducts);
     expect(line(refunded.benefitLog[0])).toEqual(["私教 10 次课时包", "-10 次", "已失效"]);
     const pass = grantCard(start, pkg("p4"), opts);
-    expect(benefitChanges(start, pass, packageProducts, note).map(line)).toEqual([["月卡", "+30 天", `有效期至 ${addDays(today, 30)}`]]);
+    expect(benefitChanges(start, pass, packageProducts, note).map(line)).toEqual([["月卡", "+30 天", `有效期至 ${addDays(today, 29)}`]]);
     expect(benefitChanges(pass, refundCard(pass, pass.cards[0].id, packageProducts, opts), packageProducts, note).map(line)).toEqual([["月卡", "退款失效", "已失效"]]);
   });
 
