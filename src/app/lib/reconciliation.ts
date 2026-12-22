@@ -20,6 +20,21 @@ export function claimedOrders(records: DemoReconRecord[], except?: string): Map<
     .map((record) => [record.matchedOrderNo!, record.channelTradeNo]));
 }
 
+export type OrderRecon =
+  | { status: "已对账" | "金额不符"; record: DemoReconRecord; difference: number }
+  | { status: "未对账" | "无需对账" };
+
+/**
+ * Where an order stands in 对账管理: matched by a channel payment (已对账, or 金额不符 with the
+ * difference, payment minus order), not yet (未对账, for an order whose money was taken), or nothing
+ * to reconcile (an unpaid, failed or closed order with no payment against it).
+ */
+export function orderReconStatus(order: Pick<DemoOrder, "orderNo" | "status" | "actualAmount">, records: DemoReconRecord[]): OrderRecon {
+  const record = records.find((item) => item.matchStatus !== "未匹配" && item.matchedOrderNo === order.orderNo);
+  if (record) return { status: record.matchStatus === "已匹配" ? "已对账" : "金额不符", record, difference: record.amount - order.actualAmount };
+  return { status: PAID.includes(order.status) ? "未对账" : "无需对账" };
+}
+
 /** What should make staff look twice before matching a payment to an order by hand. */
 export function matchWarnings(record: DemoReconRecord, order: DemoOrder): string[] {
   const warnings: string[] = [];

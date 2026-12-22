@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { demoOrders, demoReconRecords, type DemoOrder, type DemoReconRecord } from "../demoCommerce";
-import { RECON_CHANNEL, autoMatch, claimedOrders, matchWarnings } from "../reconciliation";
+import { RECON_CHANNEL, autoMatch, claimedOrders, matchWarnings, orderReconStatus } from "../reconciliation";
 
 const order = (orderNo: string, payChannel: DemoOrder["payChannel"], actualAmount: number, paidAt: string, status: DemoOrder["status"] = "已支付") =>
   ({ ...demoOrders[0], id: orderNo, orderNo, payChannel, actualAmount, paidAt, createdAt: paidAt, status }) as DemoOrder;
@@ -73,5 +73,23 @@ describe("手动匹配", () => {
     expect(matchWarnings(record, order("B", "银行卡", 1800, "2026-12-16 16:05:00", "待支付"))).toEqual(["渠道不同：流水为微信支付，订单为银行卡", "订单状态为「待支付」，尚未确认收款"]);
     expect(matchWarnings(record, order("W", "微信支付", 1750, "2026-12-15 10:00:00"))).toEqual(["日期不同：流水 2026-12-16，订单 2026-12-15"]);
     expect(matchWarnings(record, order("OK", "微信支付", 1750, "2026-12-16 20:00:00"))).toEqual([]);
+  });
+});
+
+describe("an order's 对账 status in 订单管理", () => {
+  const find = (no: string) => demoOrders.find((item) => item.orderNo.endsWith(no) || item.id === no)!;
+
+  it("names the payment that matches it, and the difference when it is off", () => {
+    expect(orderReconStatus(find("o01"), demoReconRecords)).toMatchObject({ status: "已对账", record: { channelTradeNo: "4200002234567890" }, difference: 0 });
+    expect(orderReconStatus(find("o03"), demoReconRecords)).toMatchObject({ status: "金额不符", record: { channelTradeNo: "BANK-DEMO-MISMATCH", amount: 1750 }, difference: -50 });
+  });
+
+  it("says 未对账 for an order whose money was taken with no payment against it, and 无需对账 otherwise", () => {
+    const paid = demoOrders.find((item) => item.status === "已支付" && !demoReconRecords.some((record) => record.matchedOrderNo === item.orderNo))!;
+    expect(orderReconStatus(paid, demoReconRecords).status).toBe("未对账");
+    const failed = demoOrders.find((item) => item.status === "支付失败")!;
+    expect(orderReconStatus(failed, demoReconRecords).status).toBe("无需对账");
+    // A payment left 未匹配 doesn't count for any order.
+    expect(orderReconStatus(find("o08"), demoReconRecords.map((record) => ({ ...record, matchStatus: "未匹配" as const })))).toEqual({ status: "未对账" });
   });
 });

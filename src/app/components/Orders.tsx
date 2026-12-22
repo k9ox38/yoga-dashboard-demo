@@ -4,6 +4,7 @@ import { Search, RefreshCw, Plus, X, ChevronRight, AlertCircle, CheckCircle2, Cl
 import { useStore } from "../store-context";
 import { localDate, localDateTime } from "../lib/dates";
 import { cashReceived, type DemoOrder, type OrderStatus, type PayChannel } from "../lib/demoCommerce";
+import { orderReconStatus, type OrderRecon } from "../lib/reconciliation";
 import { cardBalanceText, cardForOrder } from "../lib/memberCards";
 import { DateRangePicker } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
@@ -29,7 +30,7 @@ const statusBadge = ORDER_STATUS_BADGE;
 /* ─── Main component ─────────────────────────────── */
 
 export function Orders() {
-  const { members, packages, orders, addOrder, updateOrder, payOrder, refundOrder } = useStore();
+  const { members, packages, orders, addOrder, updateOrder, payOrder, refundOrder, reconRecords } = useStore();
   const memberOptions = members.map((member) => ({ id: member.id, name: member.name, phone: member.phone }));
   const packageOptions = packages.filter((item) => item.status === "上架中").map((item) => ({ id: item.id, code: item.code, name: item.name, price: item.price }));
   const [modal, setModal]       = useState<ModalState>({ kind: "none" });
@@ -209,7 +210,7 @@ export function Orders() {
       </div>
 
       {/* Modals */}
-      {selectedOrder && <OrderDetailDrawer order={selectedOrder} onClose={() => setSelectedId(null)} onOpenMember={members.some((member) => member.id === selectedOrder.memberId) ? () => navigate("/members", { state: { memberId: selectedOrder.memberId, tab: "购卡记录" } }) : undefined} onAction={(action) => { if (action === "pay") setModal({ kind: "confirm_pay", order: selectedOrder }); else if (action === "refund") setModal({ kind: "refund", order: selectedOrder }); else if (action === "confirm_refund") setModal({ kind: "confirm_refund", order: selectedOrder }); else setModal({ kind: "close_order", order: selectedOrder }); }} />}
+      {selectedOrder && <OrderDetailDrawer order={selectedOrder} recon={orderReconStatus(selectedOrder, reconRecords)} onReconcile={() => navigate("/reconciliation")} onClose={() => setSelectedId(null)} onOpenMember={members.some((member) => member.id === selectedOrder.memberId) ? () => navigate("/members", { state: { memberId: selectedOrder.memberId, tab: "购卡记录" } }) : undefined} onAction={(action) => { if (action === "pay") setModal({ kind: "confirm_pay", order: selectedOrder }); else if (action === "refund") setModal({ kind: "refund", order: selectedOrder }); else if (action === "confirm_refund") setModal({ kind: "confirm_refund", order: selectedOrder }); else setModal({ kind: "close_order", order: selectedOrder }); }} />}
       {modal.kind === "offline"        && <OfflineOrderModal members={memberOptions} packages={packageOptions} onClose={() => setModal({ kind: "none" })} onSubmit={submitOffline} />}
       {modal.kind === "confirm_pay"    && <ConfirmModal title="确认支付" desc={`确认将订单 ${modal.order.orderNo} 标记为「已支付」？\n实付金额 ¥${modal.order.actualAmount.toLocaleString()}。\n${cardNote(modal.order, "pay")}`} confirmLabel="确认已支付" confirmCls="bg-emerald-600 hover:bg-emerald-700 text-white" onClose={() => setModal({ kind: "none" })} onConfirm={() => confirmPay(modal.order)} />}
       {modal.kind === "refund"         && <RefundModal order={modal.order} cardNote={cardNote(modal.order, "refund_request")} onClose={() => setModal({ kind: "none" })} onSubmit={(amount, reason) => submitRefund(modal.order, amount, reason)} />}
@@ -221,8 +222,11 @@ export function Orders() {
 
 /* ─── Order detail drawer ────────────────────────── */
 
-function OrderDetailDrawer({ order: o, onClose, onAction, onOpenMember }: {
+function OrderDetailDrawer({ order: o, recon, onReconcile, onClose, onAction, onOpenMember }: {
   order: Order; onClose: () => void;
+  /** Where the order stands in 对账管理. */
+  recon: OrderRecon;
+  onReconcile: () => void;
   onAction: (a: "pay" | "refund" | "confirm_refund" | "close") => void;
   /** Opens the buyer's member page; absent when the order has no member. */
   onOpenMember?: () => void;
@@ -244,6 +248,7 @@ function OrderDetailDrawer({ order: o, onClose, onAction, onOpenMember }: {
           <section><div className="text-xs text-[#6B7280]">套餐</div><div className="mt-2 text-sm font-medium text-stone-900">{o.packageName}</div><div className="mt-1 font-mono text-xs text-[#6B7280]">{o.packageCode}</div></section>
           <section className="rounded-xl bg-stone-50 p-4"><div className="space-y-3 text-sm"><AmountRow label="原价" value={`¥${o.totalAmount.toLocaleString()}`} /><AmountRow label="积分抵扣" value={o.pointsDeduction ? `-¥${o.pointsDeduction.toLocaleString()}` : "—"} /><div className="border-t border-stone-200 pt-3"><AmountRow label="实付金额" value={`¥${o.actualAmount.toLocaleString()}`} bold /></div></div></section>
           <section><div className="text-xs text-[#6B7280]">支付渠道</div><div className="mt-2 text-sm text-stone-800">{o.payChannel}</div></section>
+          <ReconSection recon={recon} onReconcile={onReconcile} />
           <section><div className="mb-4 text-sm font-medium text-stone-900">订单进度</div><div className="relative space-y-6 pl-7 before:absolute before:bottom-2 before:left-[7px] before:top-2 before:w-px before:bg-stone-200"><Timeline label="创建时间" time={o.createdAt} active />{o.paidAt && <Timeline label="支付时间" time={o.paidAt} />}{o.refundedAt && <Timeline label="退款时间" time={o.refundedAt} />}</div></section>
           {o.refundReason && <section className="rounded-lg border border-stone-200 p-4"><div className="text-xs text-[#6B7280]">退款原因</div><div className="mt-2 text-sm leading-6 text-stone-800">{o.refundReason}</div></section>}
         </div>
@@ -256,6 +261,27 @@ function OrderDetailDrawer({ order: o, onClose, onAction, onOpenMember }: {
         </div>
       </aside>
     </div>
+  );
+}
+
+/** 对账: the channel payment that stands for the order, how far it is off, or that none does yet. */
+function ReconSection({ recon, onReconcile }: { recon: OrderRecon; onReconcile: () => void }) {
+  const badge: Record<OrderRecon["status"], string> = {
+    已对账: "bg-emerald-50 text-emerald-700", 金额不符: "bg-rose-50 text-rose-600", 未对账: "bg-amber-50 text-amber-700", 无需对账: "bg-stone-100 text-stone-500",
+  };
+  return (
+    <section>
+      <div className="flex items-center justify-between gap-3"><div className="text-xs text-[#6B7280]">对账</div><button onClick={onReconcile} className="text-xs text-emerald-700 hover:underline">去对账管理</button></div>
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+        <span className={`rounded-full px-2 py-0.5 text-xs ${badge[recon.status]}`}>{recon.status}</span>
+        {"record" in recon
+          ? <span className="text-stone-700">{recon.record.channel} · <span className="font-mono text-xs">{recon.record.channelTradeNo}</span> · ¥{recon.record.amount.toLocaleString()} · {recon.record.tradeTime.slice(5, 16)}</span>
+          : <span className="text-stone-500">{recon.status === "未对账" ? "已收款，暂无对应的渠道流水" : "未收款，无需对账"}</span>}
+      </div>
+      {"record" in recon && recon.difference !== 0 && (
+        <div className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">流水比订单{recon.difference < 0 ? "少" : "多"} ¥{Math.abs(recon.difference).toLocaleString()}，需人工核查</div>
+      )}
+    </section>
   );
 }
 
