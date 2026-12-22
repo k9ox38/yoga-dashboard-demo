@@ -137,7 +137,7 @@ export function Reports() {
       overviewKpis, memberKpis, courses, type: filter.type,
       fillAlert: lowestUpcomingFill(sessions, templates, today), recon: pendingRecon(reconRecords),
       coursesReport: buildCoursesReport({
-        series, courses, weeks, upcoming, type: filter.type,
+        series, courses, weeks, upcoming, type: filter.type, now: nowStamp,
         todayStatus: Object.fromEntries(upcoming.filter((row) => row.date === today).flatMap((row) => {
           const session = sessions.find((item) => item.id === row.id);
           return session ? [[row.id, classStatus(session, nowStamp, { templates, reservations })]] : [];

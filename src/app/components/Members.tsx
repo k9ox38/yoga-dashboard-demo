@@ -291,17 +291,13 @@ export function Members() {
   const visibleMembers = ordered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const selectedMember = members.find((member) => member.id === selectedMemberId) ?? null;
   const drawerMember = drawer && "memberId" in drawer ? members.find((member) => member.id === drawer.memberId) : null;
-  const today = new Date();
-  const expiringSoon = members.filter((member) => {
-    if (!member.expiry) return false;
-    const days = (new Date(`${member.expiry}T12:00:00`).getTime() - new Date(`${formatLocalDate(today)}T12:00:00`).getTime()) / 86400000;
-    return days >= 0 && days <= 7;
-  }).length;
   const stats = [
     { label: "会员总数", value: members.length, icon: UsersRound, warm: false },
-    { label: "有效月卡", value: members.filter((member) => member.monthlyStatus === "有效").length, icon: CalendarDays, warm: false },
+    // Running passes, 即将到期 included: they are still valid.
+    { label: "有效月卡", value: members.filter((member) => member.monthlyStatus === "有效" || member.monthlyStatus === "即将到期").length, icon: CalendarDays, warm: false },
     { label: "待激活月卡", value: members.filter((member) => member.monthlyStatus === "待激活").length, icon: CreditCard, warm: true },
-    { label: "7天内到期", value: expiringSoon, icon: CircleAlert, warm: true },
+    // 14 days, like the 月卡即将到期 chip, 概览, 数据报表 and the bell.
+    { label: "14天内到期", value: members.filter((member) => member.monthlyStatus === "即将到期").length, icon: CircleAlert, warm: true },
   ];
 
   const addMember = (event: FormEvent<HTMLFormElement>) => {

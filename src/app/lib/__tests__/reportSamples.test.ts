@@ -3,7 +3,7 @@ import { classSessions, classTemplates, instructors, members, packageProducts, r
 import { addDays, localDate } from "../dates";
 import { demoOrders } from "../demoCommerce";
 import {
-  PERIOD_PRESETS, orderTodos, periodRange, prepaidBalance, prepaidByMember, upcomingGroupLoad, upcomingSessions,
+  PERIOD_PRESETS, orderTodos, periodRange, prepaidBalance, prepaidByMember, upcomingGroupLoad, upcomingSessions, lowFillClasses,
 } from "../reportMetrics";
 import { monthRanges, reportWindow, weekRanges, type DayRange } from "../reportPeriods";
 import {
@@ -116,7 +116,7 @@ describe("sample model: the same figures everywhere", () => {
     expect(sixThirty?.cells[4]).toBeNull();
     expect(sixThirty?.days[4]).toBe(true);
     const upcoming = upcomingSessions(classSessions, classTemplates, TODAY);
-    for (const item of scheduleSuggestions(week.slots, upcoming).filter((entry) => !entry.live)) {
+    for (const item of scheduleSuggestions(week.slots, upcoming, `${TODAY} 06:00`).filter((entry) => !entry.live)) {
       expect(week.slots.some((slot) => slot.fill != null && item.title.includes(`${slot.time}「${slot.className}」`))).toBe(true);
     }
   });
@@ -207,13 +207,25 @@ describe("live data within the filter", () => {
 
   it("suggestions name real classes and flag full classes coming up", () => {
     const { slots } = model.figures(NOVEMBER);
-    const items = scheduleSuggestions(slots, upcoming);
+    const items = scheduleSuggestions(slots, upcoming, `${today} 06:00`);
     const names = classTemplates.map((template) => template.name);
     for (const item of items) expect(names.some((name) => item.title.includes(`「${name}」`)), item.title).toBe(true);
     for (const full of upcoming.filter((row) => row.full && row.format === "团课" && row.isVisible)) {
       expect(items.some((item) => item.live && item.title.includes(full.className) && item.title.includes("已约满"))).toBe(true);
     }
     expect(items.some((item) => !item.live && item.kind === "预警")).toBe(true);
+  });
+
+  it("flags thin classes coming up by the 偏低 rule, and nothing that has started", () => {
+    const { slots } = model.figures(NOVEMBER);
+    const thin = (now: string) => scheduleSuggestions(slots, upcoming, now).filter((item) => item.live && item.kind === "预警").map((item) => item.title);
+    expect(thin(`${today} 06:00`)).toEqual([...lowFillClasses(upcoming, `${today} 06:00`).ids].map((id) => {
+      const row = upcoming.find((item) => item.id === id)!;
+      return `${row.date.slice(5)} ${row.start}「${row.className}」仅约 ${row.booked}/${row.capacity}`;
+    }));
+    const full = upcoming.map((row) => (row.id === "s1" ? { ...row, booked: row.capacity, full: true } : row));
+    const fullTitles = (now: string) => scheduleSuggestions(slots, full, now).filter((item) => item.title.includes("已约满")).length;
+    expect([fullTitles(`${today} 06:00`), fullTitles(`${today} 07:30`)]).toEqual([1, 0]);
   });
 });
 

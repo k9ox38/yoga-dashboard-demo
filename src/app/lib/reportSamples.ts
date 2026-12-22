@@ -1,7 +1,7 @@
 import type { ClassSession, ClassTemplate, Instructor, PackageProduct } from "../components/data";
 import { addDays, localDate, parseLocalDate } from "./dates";
 import type { DemoOrder, PayChannel } from "./demoCommerce";
-import type { UpcomingSession } from "./reportMetrics";
+import { lowFillClasses, type UpcomingSession } from "./reportMetrics";
 import { rangeDays, type DayRange } from "./reportPeriods";
 import type { DayRecognition } from "./recognition";
 import type { DayClasses, LiveGroupClass } from "./liveClasses";
@@ -666,7 +666,6 @@ export type CourseRow = {
 
 export const COLD_SLOT_FILL = 50;
 export const HOT_SLOT_FILL = 85;
-export const LOW_UPCOMING_RATE = 60;
 
 /** One row per course held in the period, busiest first, then private sessions. */
 export function courseRows(figures: PeriodFigures, templates: ClassTemplate[]): CourseRow[] {
@@ -764,14 +763,17 @@ export type Suggestion = { kind: "机会" | "预警"; title: string; detail: str
 
 /**
  * Rules over the next 7 days (live) and the period's slots (sample): full or thinly booked
- * classes coming up, slots that are usually full, and slots that usually run half empty.
+ * classes coming up, slots that are usually full, and slots that usually run half empty. A class
+ * coming up is thin by the same 偏低 rule as 未来 7 天排课 (lowFillClasses), and a class that has
+ * already started is left out: nothing can be done about it. `now` is "YYYY-MM-DD HH:MM".
  */
-export function scheduleSuggestions(slots: SlotRow[], upcoming: UpcomingSession[]): Suggestion[] {
+export function scheduleSuggestions(slots: SlotRow[], upcoming: UpcomingSession[], now: string): Suggestion[] {
   const md = (date: string) => date.slice(5);
   const held = slots.filter((slot): slot is SlotRow & { fill: number } => slot.fill != null);
   const group = upcoming.filter((session) => session.format === "团课" && session.isVisible && session.rate != null);
-  const full = group.filter((session) => session.full);
-  const thin = group.filter((session) => !session.full && (session.rate ?? 100) < LOW_UPCOMING_RATE).sort((a, b) => (a.rate ?? 0) - (b.rate ?? 0));
+  const full = group.filter((session) => session.full && `${session.date} ${session.start}` > now.slice(0, 16));
+  const low = lowFillClasses(upcoming, now).ids;
+  const thin = group.filter((session) => low.has(session.id)).sort((a, b) => (a.rate ?? 0) - (b.rate ?? 0));
   return [
     ...full.map((session): Suggestion => ({ kind: "机会", title: `${md(session.date)} ${session.start}「${session.className}」已约满 ${session.booked}/${session.capacity}`, detail: `${session.instructor} · 可开放候补或加开一场`, live: true })),
     ...thin.map((session): Suggestion => ({ kind: "预警", title: `${md(session.date)} ${session.start}「${session.className}」仅约 ${session.booked}/${session.capacity}`, detail: `${session.instructor} · 预约率 ${session.rate}%，开课前可推送提醒`, live: true })),

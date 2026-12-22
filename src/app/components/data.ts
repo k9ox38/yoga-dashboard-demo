@@ -394,7 +394,3 @@ export const instructorSessionBreakdown = [
   { name: "拉吉", value: 1 },
 ];
 
-/** @deprecated Prefer buildMonthlyRevenue() from lib/demoCommerce for current-month-relative charts. */
-export const monthlyRevenue = [
-  { month: "占位", revenue: 0 },
-];

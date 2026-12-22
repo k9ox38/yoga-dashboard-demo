@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router";
 import { Search, RefreshCw, Plus, X, ChevronRight, AlertCircle, CheckCircle2, Clock } from "lucide-react";
 import { useStore } from "../store-context";
 import { localDate, localDateTime } from "../lib/dates";
-import type { DemoOrder, OrderStatus, PayChannel } from "../lib/demoCommerce";
+import { cashReceived, type DemoOrder, type OrderStatus, type PayChannel } from "../lib/demoCommerce";
 import { cardBalanceText, cardForOrder } from "../lib/memberCards";
 import { DateRangePicker } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
@@ -60,7 +60,8 @@ export function Orders() {
 
   const stats = useMemo(() => ({
     total:         orders.length,
-    revenue:       orders.filter(o => o.status === "已支付").reduce((s, o) => s + o.actualAmount, 0),
+    // The same 现金收入 as 数据报表 and 概览: money taken, less refunds paid out.
+    revenue:       cashReceived(orders),
     pendingPay:    orders.filter(o => o.status === "待支付").length,
     pendingRefund: orders.filter(o => o.status === "退款中").length,
   }), [orders]);
@@ -142,7 +143,7 @@ export function Orders() {
     <div className="space-y-4 sm:space-y-5 p-4 sm:p-6 lg:p-8">
       {/* Stats */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
-        <StatCard selected={fStatus === "已支付"} onClick={() => setFStatus(fStatus === "已支付" ? "" : "已支付")} icon={<span className="text-base font-semibold leading-none text-white">¥</span>} accent="bg-emerald-600" label="总收入" value={`¥${stats.revenue.toLocaleString()}`} sub="已支付订单合计" />
+        <StatCard selected={fStatus === "已支付"} onClick={() => setFStatus(fStatus === "已支付" ? "" : "已支付")} icon={<span className="text-base font-semibold leading-none text-white">¥</span>} accent="bg-emerald-600" label="总收入" value={`¥${stats.revenue.toLocaleString()}`} sub="已收款 − 已退款" />
         <StatCard selected={!fStatus} onClick={() => setFStatus("")} icon={<CheckCircle2 className="w-4 h-4 text-white" />} accent="bg-teal-500" label="总订单数" value={String(stats.total)} sub="全部状态" />
         <StatCard selected={fStatus === "待支付"} onClick={() => setFStatus(fStatus === "待支付" ? "" : "待支付")} icon={<Clock className="w-4 h-4 text-white" />} accent="bg-amber-500" label="待支付" value={String(stats.pendingPay)} sub="等待用户支付" />
         <StatCard selected={fStatus === "退款中"} onClick={() => setFStatus(fStatus === "退款中" ? "" : "退款中")} icon={<AlertCircle className="w-4 h-4 text-white" />} accent="bg-sky-500" label="退款中" value={String(stats.pendingRefund)} sub="退款处理中" />

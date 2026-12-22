@@ -1,4 +1,4 @@
-import { addDays, addDaysFromToday, daysBetween, localDate, recentMonthKeys, shiftLocalDateTime } from "./dates";
+import { addDays, addDaysFromToday, daysBetween, localDate, shiftLocalDateTime } from "./dates";
 import { members, packageProducts, type Member, type PackageProduct } from "../components/data";
 import { SAMPLE_CHANNEL_SHARES, SAMPLE_REFUND_PACKAGE, ledgerStart, planMonth, stableRandom } from "./reportSamples";
 
@@ -426,33 +426,16 @@ export function ordersRefFromDemo(orders: DemoOrder[] = demoOrders) {
     .map((order) => ({ no: order.orderNo, amount: order.actualAmount }));
 }
 
-/** Near-6-month revenue bars relative to current month from 已支付 demo orders only; months with no paid orders are 0. */
-export function buildMonthlyRevenue(
-  orders: DemoOrder[] = demoOrders,
-  anchor: Date = new Date(),
-): Array<{ month: string; revenue: number }> {
-  const months = recentMonthKeys(6, anchor);
-  const paid = orders.filter((order) => order.status === "已支付");
-  const byKey: Record<string, number> = {};
-  for (const order of paid) {
-    const stamp = (order.paidAt ?? order.createdAt).slice(0, 7);
-    byKey[stamp] = (byKey[stamp] ?? 0) + order.actualAmount;
-  }
-  return months.map((month) => ({
-    month: month.label,
-    revenue: byKey[month.key] ?? 0,
-  }));
-}
-
-export function paidRevenueTotal(orders: DemoOrder[] = demoOrders): number {
-  return orders.filter((order) => order.status === "已支付").reduce((sum, order) => sum + order.actualAmount, 0);
-}
-
-export function currentMonthPaidRevenue(orders: DemoOrder[] = demoOrders, anchor: Date = new Date()): number {
-  const key = `${anchor.getFullYear()}-${String(anchor.getMonth() + 1).padStart(2, "0")}`;
-  return orders
-    .filter((order) => order.status === "已支付" && (order.paidAt ?? order.createdAt).startsWith(key))
-    .reduce((sum, order) => sum + order.actualAmount, 0);
+/**
+ * Money taken between two days, as 数据报表's 现金收入 counts it: sold orders (已支付, 退款中 and 已退款)
+ * on the day they were paid, less refunds on the day the money went back. A 退款中 order's money is
+ * still the studio's until the refund is confirmed. Days are YYYY-MM-DD, both ends included.
+ */
+export function cashReceived(orders: DemoOrder[], from = "", to = "9999-12-31"): number {
+  const within = (stamp?: string) => stamp != null && stamp.slice(0, 10) >= from && stamp.slice(0, 10) <= to;
+  const sales = orders.filter((order) => SOLD_STATUSES.includes(order.status) && within(order.paidAt ?? order.createdAt));
+  const refunds = orders.filter((order) => order.status === "已退款" && within(order.refundedAt));
+  return sales.reduce((sum, order) => sum + order.actualAmount, 0) - refunds.reduce((sum, order) => sum + (order.refundAmount ?? order.actualAmount), 0);
 }
 
 export { localDate };

@@ -47,8 +47,10 @@ export function buildCoursesReport(input: {
   /** Today's classes as the reports count them, by session id. */
   todayStatus: Record<string, ClassStatus>;
   type: CourseType;
+  /** "YYYY-MM-DD HH:MM": classes that have started get no 排课建议. */
+  now: string;
 }): CoursesReport {
-  const { series, courses, weeks, upcoming, reservations, todayStatus, type } = input;
+  const { series, courses, weeks, upcoming, reservations, todayStatus, type, now } = input;
   const recentWeeks = weekTotals(weeks.slice(-4));
   const previousWeeks = weekTotals(weeks.slice(-8, -4));
   const load = upcomingGroupLoad(upcoming);
@@ -85,7 +87,7 @@ export function buildCoursesReport(input: {
     slots: series.now.slots,
     courses,
     upcoming,
-    suggestions: scheduleSuggestions(series.now.slots, upcoming),
+    suggestions: scheduleSuggestions(series.now.slots, upcoming, now),
     weeks: weeks.map((week) => ({ week: week.week, cancel: cancelRate(week), noShow: noShowRate(week) })),
     runningWeek: last?.partial ? last.week : null,
     recent: { cancel: cancelRate(recentWeeks), noShow: noShowRate(recentWeeks) },

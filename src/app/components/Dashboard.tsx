@@ -1,11 +1,13 @@
 import { TrendingUp, Users, CalendarCheck, DollarSign, ArrowUpRight, ArrowDownRight } from "lucide-react";
 import { useNavigate } from "react-router";
-import { AreaChart, Area, BarChart, Bar, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
+import { useMemo } from "react";
+import { AreaChart, Area, BarChart, Bar, Cell, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
 import { weeklyBookings } from "./data";
 import { useStore } from "../store-context";
 import { localDate } from "../lib/dates";
 import { difficultyLabel } from "../lib/difficulty";
-import { buildMonthlyRevenue, currentMonthPaidRevenue } from "../lib/demoCommerce";
+import { createSampleModel, ledgerStart } from "../lib/reportSamples";
+import { monthRanges } from "../lib/reportPeriods";
 import { AT_RISK_DAYS, atRiskMembers, holdsGroupCard, holdsPrivateCard, membersWithValidCards, recentlyActiveMembers } from "../lib/reportMetrics";
 import { openGroupPacks } from "../lib/memberCards";
 
@@ -44,8 +46,15 @@ export function Dashboard() {
   const activeMembers = membersWithValidCards(members, packages, todayKey);
   const recentlyActive = recentlyActiveMembers(members, todayKey);
   const atRisk = atRiskMembers(members, packages, todayKey);
-  const monthlyRevenue = buildMonthlyRevenue(orders);
-  const monthRevenue = currentMonthPaidRevenue(orders);
+  // 现金收入 by month, from the same model as 数据报表: 订单管理 from the order ledger's start, the
+  // sample before it (marked 示例), so the two pages always show the same amounts.
+  const ledgerFrom = ledgerStart(todayKey);
+  const monthlyRevenue = useMemo(() => {
+    const model = createSampleModel({ templates, sessions, packages, today: todayKey, orders, ledgerFrom });
+    return monthRanges(6, todayKey).map((month) => ({ month: month.label, revenue: model.figures(month).cash, sample: month.start < ledgerFrom }));
+  }, [templates, sessions, packages, todayKey, orders, ledgerFrom]);
+  const monthRevenue = monthlyRevenue[monthlyRevenue.length - 1]?.revenue ?? 0;
+  const firstLedgerMonth = Number(ledgerFrom.slice(5, 7));
   const expiringMembers = members.flatMap((member) => {
     const items: Array<{ name: string; type: string; category: "小班课" | "私教"; expires: string; days: number; remaining?: number }> = [];
     if (member.expiry) {
@@ -77,7 +86,7 @@ export function Dashboard() {
           </div>
         </div>
         <StatCard label={`近 ${AT_RISK_DAYS} 天到访会员`} value={String(recentlyActive.length)} icon={TrendingUp} accent="bg-lime-500" period={`共 ${members.length} 位 · ${atRisk.length} 人超 ${AT_RISK_DAYS} 天未到访`} />
-        <StatCard label="本月营收" value={`¥${monthRevenue.toLocaleString()}`} icon={DollarSign} accent="bg-amber-500" period="已支付订单 · 本月至今" />
+        <StatCard label="本月营收" value={`¥${monthRevenue.toLocaleString()}`} icon={DollarSign} accent="bg-amber-500" period="已收款 − 退款 · 本月至今" />
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
@@ -118,7 +127,7 @@ export function Dashboard() {
 
         <div className="min-w-0 bg-white rounded-xl border border-stone-200 p-5">
           <div className="text-stone-900">营收趋势</div>
-          <div className="text-xs text-stone-500 mb-3">近 6 个月（¥）</div>
+          <div className="text-xs text-stone-500 mb-3">近 6 个月现金收入（¥）· {firstLedgerMonth} 月起取自订单管理，浅色为示例</div>
           <div className="h-48">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={monthlyRevenue}>
@@ -126,7 +135,9 @@ export function Dashboard() {
                 <XAxis key="x" dataKey="month" stroke="#94a3a0" fontSize={12} />
                 <YAxis key="y" stroke="#94a3a0" fontSize={12} />
                 <Tooltip key="tip" contentStyle={{ borderRadius: 8, border: "1px solid #e7e5e4" }} />
-                <Bar key="revenue" dataKey="revenue" name="营收" fill="#10b981" radius={[6, 6, 0, 0]} />
+                <Bar key="revenue" dataKey="revenue" name="现金收入" fill="#10b981" radius={[6, 6, 0, 0]}>
+                  {monthlyRevenue.map((month) => <Cell key={month.month} fill={month.sample ? "#a7f3d0" : "#10b981"} />)}
+                </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>

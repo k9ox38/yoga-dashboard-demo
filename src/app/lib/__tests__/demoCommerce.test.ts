@@ -1,16 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { members, packageProducts } from "../../components/data";
+import { classSessions, classTemplates, members, packageProducts } from "../../components/data";
 import {
   buildDemoOrders,
   buildDemoReconRecords,
-  buildMonthlyRevenue,
-  currentMonthPaidRevenue,
+  cashReceived,
   ordersRefFromDemo,
-  paidRevenueTotal,
 } from "../demoCommerce";
 import { computeMonthlyStatus } from "../cardStatus";
-import { addDays, daysBetween, localDate, parseLocalDate, recentMonthKeys } from "../dates";
-import { ledgerStart } from "../reportSamples";
+import { addDays, daysBetween, localDate, parseLocalDate } from "../dates";
+import { createSampleModel, ledgerStart } from "../reportSamples";
 
 describe("demo commerce coherence", () => {
   it("orders reference real members and package codes", () => {
@@ -39,45 +37,28 @@ describe("demo commerce coherence", () => {
     expect(ordersRefFromDemo(orders).length).toBeGreaterThan(0);
   });
 
-  it("monthly revenue is paid-order sums only; empty months are zero", () => {
+  it("现金收入 counts sold orders on the day paid, less refunds on the day refunded; 退款中 still counts", () => {
     const anchor = new Date(2026, 10, 17);
     const orders = buildDemoOrders(anchor);
-    const chart = buildMonthlyRevenue(orders, anchor);
-    const months = recentMonthKeys(6, anchor);
-    expect(chart).toHaveLength(6);
-    expect(chart[chart.length - 1]?.month).toBe("11月");
+    const amount = (list: typeof orders, pick: (order: (typeof orders)[number]) => number) => list.reduce((sum, order) => sum + pick(order), 0);
+    const sold = orders.filter((order) => ["已支付", "退款中", "已退款"].includes(order.status));
+    const refunded = orders.filter((order) => order.status === "已退款");
+    expect(cashReceived(orders)).toBe(amount(sold, (order) => order.actualAmount) - amount(refunded, (order) => order.refundAmount ?? order.actualAmount));
+    // A 退款中 order's money is still the studio's; an unpaid or closed one never was.
+    const refunding = orders.find((order) => order.status === "退款中")!;
+    expect(cashReceived(orders.map((order) => order.id === refunding.id ? { ...order, status: "已关闭" as const } : order))).toBe(cashReceived(orders) - refunding.actualAmount);
+    // Paid in one month and refunded in the next: +amount then −amount.
+    const paid = { ...refunding, status: "已退款" as const, paidAt: "2026-10-30 10:00:00", refundedAt: "2026-11-02 10:00:00", refundAmount: refunding.actualAmount };
+    expect([cashReceived([paid], "2026-10-01", "2026-10-31"), cashReceived([paid], "2026-11-01", "2026-11-30")]).toEqual([paid.actualAmount, -paid.actualAmount]);
+  });
 
-    const paid = orders.filter((order) => order.status === "已支付");
-    const byKey: Record<string, number> = {};
-    for (const order of paid) {
-      const stamp = (order.paidAt ?? order.createdAt).slice(0, 7);
-      byKey[stamp] = (byKey[stamp] ?? 0) + order.actualAmount;
+  it("gives the same month as 数据报表's 现金收入", () => {
+    const today = "2026-11-17";
+    const orders = buildDemoOrders(parseLocalDate(today));
+    const model = createSampleModel({ templates: classTemplates, sessions: classSessions, packages: packageProducts, today, orders, ledgerFrom: ledgerStart(today) });
+    for (const range of [{ start: "2026-11-01", end: today }, { start: "2026-10-01", end: "2026-10-31" }]) {
+      expect(cashReceived(orders, range.start, range.end), range.start).toBe(model.figures(range).cash);
     }
-
-    chart.forEach((bar, index) => {
-      const key = months[index]?.key;
-      expect(bar.revenue).toBe(byKey[key!] ?? 0);
-    });
-
-    const windowSum = chart.reduce((sum, bar) => sum + bar.revenue, 0);
-    const paidInWindow = paid
-      .filter((order) => {
-        const stamp = (order.paidAt ?? order.createdAt).slice(0, 7);
-        return months.some((month) => month.key === stamp);
-      })
-      .reduce((sum, order) => sum + order.actualAmount, 0);
-    expect(windowSum).toBe(paidInWindow);
-    expect(windowSum).toBeLessThanOrEqual(paidRevenueTotal(orders));
-
-    // Months with no paid orders must stay at zero (no filler).
-    const emptyKeys = months.filter((month) => !byKey[month.key]).map((month) => month.key);
-    expect(emptyKeys.length).toBeGreaterThan(0);
-    emptyKeys.forEach((key) => {
-      const index = months.findIndex((month) => month.key === key);
-      expect(chart[index]?.revenue).toBe(0);
-    });
-
-    expect(currentMonthPaidRevenue(orders, anchor)).toBe(chart[chart.length - 1]?.revenue);
   });
 });
 
