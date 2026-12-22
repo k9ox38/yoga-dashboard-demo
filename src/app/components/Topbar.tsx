@@ -3,24 +3,21 @@ import { Bell, BookOpen, CheckCheck, Menu, Plus, Search, UserRound, Users, X } f
 import { useNavigate } from "react-router";
 import { useStore } from "../store-context";
 import { difficultyLabel } from "../lib/difficulty";
+import { bellAlerts } from "../lib/bellAlerts";
+import { localMinute } from "../lib/dates";
 
-const initialNotifications = [
-  { id: "n1", title: "苏晴 月卡将于 3 天后到期", time: "10 分钟前", read: false },
-  { id: "n2", title: "晚间阴瑜伽 已满员", time: "35 分钟前", read: false },
-  { id: "n3", title: "新订单待支付", time: "1 小时前", read: false },
-  { id: "n4", title: "对账：2 笔金额不符", time: "今天 09:20", read: true },
-  { id: "n5", title: "教练请假申请", time: "昨天 18:40", read: true },
-];
 
 export function Topbar({ title, subtitle, primaryLabel, onPrimary, onMenu, navOpen = false }: { title: string; subtitle?: string; primaryLabel?: string; onPrimary?: () => void; onMenu?: () => void; navOpen?: boolean }) {
-  const { members, templates, instructors } = useStore();
+  const { members, templates, instructors, sessions, packages, reservations, orders, reconRecords } = useStore();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileSearch, setMobileSearch] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [notifications, setNotifications] = useState(initialNotifications);
+  // What needs acting on, from the live data; read marks last until the page is reloaded.
+  const alerts = bellAlerts({ members, sessions, templates, packages, reservations, orders, reconRecords }, localMinute());
+  const [readIds, setReadIds] = useState<string[]>([]);
   const searchRef = useRef<HTMLDivElement>(null);
   const notificationsRef = useRef<HTMLDivElement>(null);
   const normalized = query.trim().toLowerCase();
@@ -28,7 +25,7 @@ export function Topbar({ title, subtitle, primaryLabel, onPrimary, onMenu, navOp
   const courseResults = normalized ? templates.filter((template) => template.name.toLowerCase().includes(normalized)).slice(0, 5) : [];
   const instructorResults = normalized ? instructors.filter((instructor) => instructor.name.toLowerCase().includes(normalized)).slice(0, 5) : [];
   const hasResults = memberResults.length + courseResults.length + instructorResults.length > 0;
-  const unreadCount = notifications.filter((item) => !item.read).length;
+  const unreadCount = alerts.filter((item) => !readIds.includes(item.id)).length;
 
   useEffect(() => {
     const closeOnOutside = (event: MouseEvent) => {
@@ -110,9 +107,12 @@ export function Topbar({ title, subtitle, primaryLabel, onPrimary, onMenu, navOp
           </button>
           {notificationsOpen && (
             <div className="absolute inset-x-3 top-full mt-2 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-xl sm:inset-x-auto sm:right-0 sm:w-80">
-              <div className="flex items-center justify-between border-b border-stone-100 px-4 py-3"><div className="text-sm font-medium text-stone-900">消息提醒</div><button disabled={!unreadCount} onClick={() => setNotifications((items) => items.map((item) => ({ ...item, read: true })))} className="flex items-center gap-1 text-xs text-emerald-700 disabled:text-stone-300"><CheckCheck className="size-3.5" />全部标为已读</button></div>
-              <div>{notifications.map((item) => <div key={item.id} className="flex gap-3 border-b border-stone-100 px-4 py-3 last:border-0"><span className={`mt-1.5 size-2 shrink-0 rounded-full ${item.read ? "bg-stone-200" : "bg-emerald-500"}`} /><div><div className={`text-sm ${item.read ? "text-stone-500" : "font-medium text-stone-800"}`}>{item.title}</div><div className="mt-1 text-xs text-stone-400">{item.time}</div></div></div>)}</div>
-              <button onClick={() => { setNotificationsOpen(false); navigate("/notifications"); }} className="w-full border-t border-stone-100 px-4 py-3 text-center text-sm text-emerald-700 hover:bg-stone-50">查看全部通知</button>
+              <div className="flex items-center justify-between border-b border-stone-100 px-4 py-3"><div className="text-sm font-medium text-stone-900">消息提醒</div><button disabled={!unreadCount} onClick={() => setReadIds((ids) => [...new Set([...ids, ...alerts.map((item) => item.id)])])} className="flex items-center gap-1 text-xs text-emerald-700 disabled:text-stone-300"><CheckCheck className="size-3.5" />全部标为已读</button></div>
+              <div className="max-h-[60vh] overflow-y-auto">{alerts.length === 0 ? <div className="px-4 py-8 text-center text-sm text-stone-500">暂无需要处理的提醒</div> : alerts.map((item) => {
+                const read = readIds.includes(item.id);
+                return <button key={item.id} onClick={() => { setReadIds((ids) => ids.includes(item.id) ? ids : [...ids, item.id]); setNotificationsOpen(false); navigate(item.to, item.state ? { state: item.state } : undefined); }} className="flex w-full gap-3 border-b border-stone-100 px-4 py-3 text-left last:border-0 hover:bg-stone-50"><span className={`mt-1.5 size-2 shrink-0 rounded-full ${read ? "bg-stone-200" : "bg-emerald-500"}`} /><span className="min-w-0"><span className={`block text-sm ${read ? "text-stone-500" : "font-medium text-stone-800"}`}>{item.title}</span><span className="mt-1 block text-xs text-stone-400">{item.detail}</span></span></button>;
+              })}</div>
+              <button onClick={() => { setNotificationsOpen(false); navigate("/reports"); }} className="w-full border-t border-stone-100 px-4 py-3 text-center text-sm text-emerald-700 hover:bg-stone-50">在数据报表中查看需要关注的事项</button>
             </div>
           )}
         </div>
