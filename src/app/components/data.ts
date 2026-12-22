@@ -4,7 +4,7 @@ import { computeMonthlyStatus } from "../lib/cardStatus";
 export type ClassFormat = "团课" | "私教";
 export type PackageType = "class_pack" | "pass";
 export type PackageStatus = "上架中" | "已下架";
-export type CardKind = "monthly" | "private";
+export type CardKind = "monthly" | "private" | "group";
 
 export type PackageProduct = {
   id: string;

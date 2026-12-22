@@ -134,7 +134,8 @@ function CardsTab({ cards, members }: { cards: UserCard[]; members: Member[] }) 
     if (!action) return;
     if (action.kind === "extend") extendCard(action.card.memberId, action.card.id, value);
     else adjustCardSessions(action.card.memberId, action.card.id, value, reason);
-    setNotice(action.kind === "extend" ? `卡包已延期 ${value} 天。` : `卡包次数已调整 ${value >= 0 ? "+" : ""}${value}。`);
+    const after = Math.max(0, (action.card.remainingSessions ?? 0) + value);
+    setNotice(action.kind === "extend" ? `卡包已延期 ${value} 天。` : `${action.card.memberName} 的${action.card.product.name}已调整 ${value >= 0 ? "+" : ""}${value} 次，现可用 ${after} 次；权益流水与审计日志已记录。`);
     setAction(null);
   };
   const freeze = (card: UserCard) => {
@@ -161,7 +162,8 @@ function CardsTab({ cards, members }: { cards: UserCard[]; members: Member[] }) 
             const groupPacks = memberCards.filter((card) => card.product.type === "class_pack" && card.product.scope !== "private" && !card.refunded);
             const activeCard = memberCards.find((card) => cardStatus(card, card.product) === "生效中");
             const extensionCard = pass && cardStatus(pass, pass.product) === "生效中" ? pass : undefined;
-            const adjustCard = privateCard && !privateCard.refunded ? privateCard : undefined;
+            // Any class pack can have its count corrected, 小班 or 私教; one menu line per pack.
+            const adjustable = memberCards.filter((card) => card.product.type === "class_pack" && !card.refunded);
             return <tr key={member.id} className="h-16 border-t border-stone-100 hover:bg-stone-50/70">
               <td className="px-5"><div className="font-semibold text-stone-900">{member.name}</div><div className="mt-0.5 text-xs text-stone-400">{member.phone}</div></td>
               <td className="px-5">{pass ? <CardCell card={pass} /> : <span className="text-stone-400">—</span>}</td>
@@ -169,11 +171,11 @@ function CardsTab({ cards, members }: { cards: UserCard[]; members: Member[] }) 
               <td className="px-5">{privateCard ? <CardCell card={privateCard} /> : <span className="text-stone-400">—</span>}</td>
               <td className="px-5 text-stone-600">{memberCards[0]?.purchasedAt ?? "—"}</td>
               <td className="relative px-5"><TextActions actions={[["详情", () => setDetail(member)], ["更多", () => setMenuId(menuId === member.id ? null : member.id)]]} />
-                {menuId === member.id && <><button className="fixed inset-0 z-10 cursor-default" aria-label="关闭菜单" onClick={() => setMenuId(null)} /><div className="absolute right-5 top-12 z-20 w-36 rounded-lg border border-stone-200 bg-white p-1.5 shadow-lg">
+                {menuId === member.id && <><button className="fixed inset-0 z-10 cursor-default" aria-label="关闭菜单" onClick={() => setMenuId(null)} /><div className="absolute right-5 top-12 z-20 w-56 rounded-lg border border-stone-200 bg-white p-1.5 shadow-lg">
                   {extensionCard && <MenuButton onClick={() => { setAction({ card: extensionCard, kind: "extend" }); setMenuId(null); }}>延期</MenuButton>}
                   {activeCard && <MenuButton onClick={() => freeze(activeCard)}>{activeCard.frozen ? "解冻" : "冻结"}</MenuButton>}
-                  {adjustCard && <MenuButton onClick={() => { setAction({ card: adjustCard, kind: "adjust" }); setMenuId(null); }}>调整次数</MenuButton>}
-                  {!extensionCard && !activeCard && !adjustCard && <div className="px-3 py-2 text-xs text-stone-400">暂无可用操作</div>}
+                  {adjustable.map((card) => <MenuButton key={card.id} onClick={() => { setAction({ card, kind: "adjust" }); setMenuId(null); }}>调整次数 · {card.product.name}</MenuButton>)}
+                  {!extensionCard && !activeCard && !adjustable.length && <div className="px-3 py-2 text-xs text-stone-400">暂无可用操作</div>}
                 </div></>}
               </td>
             </tr>;
@@ -261,8 +263,14 @@ function CardActionModal({ action, onClose, onSubmit }: { action: CardAction; on
   const [direction, setDirection] = useState("增加");
   const [amount, setAmount] = useState(1);
   const [reason, setReason] = useState("");
-  const submit = () => { if (action.kind === "adjust" && !reason.trim()) return; onSubmit(action.kind === "extend" ? Number(days) : direction === "增加" ? amount : -amount, reason); };
-  return <Modal title={action.kind === "extend" ? "延期卡包" : "调整次数"} subtitle={`${action.card.memberName} · ${action.card.product.name}`} onClose={onClose}><div className="space-y-4 p-5">{action.kind === "extend" ? <Field label="延期时长"><SimpleSelect value={days} onChange={setDays} ariaLabel="延期时长" options={[["7", "+7 天"], ["15", "+15 天"], ["30", "+30 天"]]} /></Field> : <><div className="grid grid-cols-2 gap-4"><Field label="调整方式"><SimpleSelect value={direction} onChange={setDirection} ariaLabel="调整方式" options={[["增加", "增加"], ["减少", "减少"]]} /></Field><Field label="调整次数"><input type="number" min={1} value={amount} onChange={(event) => setAmount(Number(event.target.value))} className={inputClass} /></Field></div><Field label="调整原因"><textarea value={reason} onChange={(event) => setReason(event.target.value)} className="min-h-20 w-full rounded-lg border border-stone-200 p-3 text-sm outline-none focus:border-emerald-700" /></Field></>}</div><ModalFooter onClose={onClose} onConfirm={submit} label="确认操作" /></Modal>;
+  const [missingReason, setMissingReason] = useState(false);
+  const delta = direction === "增加" ? amount : -amount;
+  const before = action.card.remainingSessions ?? 0;
+  const submit = () => {
+    if (action.kind === "adjust" && !reason.trim()) return setMissingReason(true);
+    onSubmit(action.kind === "extend" ? Number(days) : delta, reason);
+  };
+  return <Modal title={action.kind === "extend" ? "延期卡包" : "调整次数"} subtitle={`${action.card.memberName} · ${action.card.product.name}`} onClose={onClose}><div className="space-y-4 p-5">{action.kind === "extend" ? <Field label="延期时长"><SimpleSelect value={days} onChange={setDays} ariaLabel="延期时长" options={[["7", "+7 天"], ["15", "+15 天"], ["30", "+30 天"]]} /></Field> : <><div className="grid grid-cols-2 gap-4"><Field label="调整方式"><SimpleSelect value={direction} onChange={setDirection} ariaLabel="调整方式" options={[["增加", "增加"], ["减少", "减少"]]} /></Field><Field label="调整次数"><input type="number" min={1} value={amount} onChange={(event) => setAmount(Number(event.target.value))} className={inputClass} /></Field></div><div className="rounded-lg bg-stone-50 px-3 py-2 text-sm text-stone-600">当前可用 {before} 次 → 调整后 <span className="font-medium text-stone-900">{Math.max(0, before + (Number.isFinite(delta) ? delta : 0))} 次</span></div><Field label="调整原因"><textarea value={reason} onChange={(event) => { setReason(event.target.value); setMissingReason(false); }} placeholder="如：停课补偿、漏签到补扣" className="min-h-20 w-full rounded-lg border border-stone-200 p-3 text-sm outline-none focus:border-emerald-700" />{missingReason && <div className="mt-1 text-xs text-rose-600">请填写调整原因，会记录在权益流水与审计日志中</div>}</Field></>}</div><ModalFooter onClose={onClose} onConfirm={submit} label="确认操作" /></Modal>;
 }
 
 function ConfirmModal({ title, children, onClose, onConfirm }: { title: string; children: ReactNode; onClose: () => void; onConfirm: () => void }) {

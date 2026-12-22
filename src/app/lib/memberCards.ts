@@ -99,7 +99,7 @@ export function refundCard(
   if (!card || card.refunded) return member;
   const productOf = (item: MemberCard) => packages.find((product) => product.id === item.packageId);
   const product = productOf(card);
-  const kind: CardKind = product?.type === "pass" ? "monthly" : "private";
+  const kind: CardKind = product?.type === "pass" ? "monthly" : product?.scope === "private" ? "private" : "group";
   const money = amount != null ? ` ¥${amount.toLocaleString()}` : "";
   const cards = member.cards.map((item) => item.id === cardId ? {
     ...item,

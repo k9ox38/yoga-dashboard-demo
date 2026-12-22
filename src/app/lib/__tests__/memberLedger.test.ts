@@ -4,6 +4,7 @@ import { addDays, localDate } from "../dates";
 import { demoOrders } from "../demoCommerce";
 import { applyBookingStatus, chargeForBooking, grantCard, refundCard, withOrderCards, withPassActivation } from "../memberCards";
 import { benefitChanges, classWithTime, orderActivity, profileActivity, profileChange, withBenefitLog, withPassUse, withSeedHistory } from "../memberLedger";
+import { classifyActivity } from "../auditLog";
 
 const today = localDate();
 const opts = { today, actor: "测试" };
@@ -143,5 +144,17 @@ describe("操作记录 wording", () => {
     const order = { packageName: "季卡", orderNo: "ORD-1" };
     expect(orderActivity({ ...order, status: "待支付" })).toBe("创建订单，待支付：季卡（订单 ORD-1）");
     expect(orderActivity({ ...order, status: "已支付" })).toBeUndefined();
+  });
+});
+
+describe("adjusting a 小班课时包's count", () => {
+  it("is a line in 权益流水 with the pack, the change, what is left and why", () => {
+    const start = who("周宁");
+    const pack = start.cards.find((card) => pkg(card.packageId).scope === "group" && !card.refunded)!;
+    const adjusted = { ...start, cards: start.cards.map((card) => card.id === pack.id ? { ...card, remainingSessions: (card.remainingSessions ?? 0) + 1 } : card) };
+    const entries = benefitChanges(start, adjusted, packageProducts, { reason: `调整卡包次数 +1：${pkg(pack.packageId).name}，停课补偿`, actor: "管理员" });
+    expect(entries.map(line)).toEqual([[pkg(pack.packageId).name, "+1 次", `可用 ${(pack.remainingSessions ?? 0) + 1} 次`]]);
+    expect(entries[0].reason).toContain("停课补偿");
+    expect(classifyActivity(entries[0].reason)).toEqual(["更新", "卡包"]);
   });
 });
