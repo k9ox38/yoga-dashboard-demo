@@ -24,7 +24,7 @@ import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoRec
 import { alreadyBooked, applyBookingStatus, bookingActivity, canBookClass, cardForOrder, currentPassCard, chargeForBooking, grantCard, lastClassDate, memberActivity, passActivationText, refundCard, withOrderCards, withPassActivation, type BookingEligibility } from "./lib/memberCards";
 import { holdsSeat, seatsLeft } from "./lib/liveClasses";
 import { classWithTime, orderActivity, profileChange, withBenefitLog, withPassUse, withSeedHistory } from "./lib/memberLedger";
-import { changedFields, type AuditAction, type AuditEntry, type AuditObject } from "./lib/auditLog";
+import { SIGN_IN, changedFields, type AuditAction, type AuditEntry, type AuditObject } from "./lib/auditLog";
 import { DEMO_ACCOUNT, readSession } from "./lib/auth";
 import { buildSeedNotices, type Notif } from "./components/Notifications";
 
@@ -125,7 +125,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [orders, setOrders] = useState<DemoOrder[]>(demoOrders);
   const [reconRecords, setReconRecords] = useState<DemoReconRecord[]>(demoReconRecords);
   const [modal, setModal] = useState<ModalState>({ kind: "none" });
-  const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
+  // A sign-in kept from before a reload (the session outlives the page) is still this admin's sign-in.
+  const [auditLog, setAuditLog] = useState<AuditEntry[]>(() => {
+    const session = readSession();
+    return session ? [{ id: "LIVE-session", actionType: "登录", objectType: "系统配置", objectId: "SYS", description: SIGN_IN, operator: session.name, operatorRole: session.role, timestamp: session.signedInAt }] : [];
+  });
   const [sessionStartedAt] = useState(() => localDateTime());
 
   const [notices, setNotices] = useState<Notif[]>(() => buildSeedNotices());

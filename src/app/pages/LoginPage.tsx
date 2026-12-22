@@ -4,6 +4,7 @@ import { AlertCircle, CalendarCheck, Eye, EyeOff, Loader2, Lock, ReceiptText, Us
 import { BrandMark } from "../components/BrandMark";
 import { DEMO_ACCOUNT, REMEMBER_DAYS, readSession, signIn } from "../lib/auth";
 import { useStore } from "../store-context";
+import { SIGN_IN } from "../lib/auditLog";
 
 const FEATURES = [
   { icon: CalendarCheck, title: "排课与预约", text: "按周排课、代学员预约，到课与取消一目了然。" },
@@ -59,7 +60,7 @@ export function LoginPage() {
     timer.current = window.setTimeout(() => {
       const result = signIn(username, password, remember);
       if (result.ok) {
-        recordAudit({ actionType: "登录", objectType: "系统配置", objectId: "SYS", description: "管理员登录系统" });
+        recordAudit({ actionType: "登录", objectType: "系统配置", objectId: "SYS", description: SIGN_IN });
         navigate(target, { replace: true });
         return;
       }

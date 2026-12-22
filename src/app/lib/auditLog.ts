@@ -80,5 +80,13 @@ export function changedFields<T extends object>(before: T, after: Partial<T>, fi
   return { before: pick(before), after: pick(after) };
 }
 
+/** How a successful sign-in reads in 审计日志. */
+export const SIGN_IN = "管理员登录系统";
+
+/** The latest successful sign-ins, newest first: what 管理员资料's 最近登录 lists. */
+export function recentSignIns(entries: AuditEntry[], count = 5): AuditEntry[] {
+  return entries.filter((entry) => entry.actionType === "登录" && entry.description === SIGN_IN).sort(byNewest).slice(0, count);
+}
+
 /** Newest first; rows dated by day only go after that day's timed rows. */
 export const byNewest = (a: Pick<AuditEntry, "timestamp">, b: Pick<AuditEntry, "timestamp">) => b.timestamp.localeCompare(a.timestamp);

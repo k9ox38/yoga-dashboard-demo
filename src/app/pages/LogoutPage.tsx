@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router";
 import { CheckCircle2 } from "lucide-react";
 import { BrandMark } from "../components/BrandMark";
 import { sessionMinutes, signOut } from "../lib/auth";
+import { useStore } from "../store-context";
 
 function formatDuration(minutes: number) {
   if (minutes < 1) return "不到 1 分钟";
@@ -18,7 +19,12 @@ export function LogoutPage() {
   const signedInAt = (location.state as { signedInAt?: string } | null)?.signedInAt;
   const [minutes] = useState(() => (signedInAt ? sessionMinutes(signedInAt) : null));
 
-  useEffect(() => { signOut(); }, []);
+  const { recordAudit } = useStore();
+  // Opening /logout directly signs out too, and is logged then. After 退出登录 the session is already
+  // gone (and logged by the dialog), so nothing is logged twice.
+  useEffect(() => {
+    if (signOut()) recordAudit({ actionType: "登录", objectType: "系统配置", objectId: "SYS", description: "管理员退出登录" });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-stone-50 px-4 py-10 text-stone-800">

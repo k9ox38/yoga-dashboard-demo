@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Camera, Mail, Phone, Shield, Clock, Key, LogOut, Check } from "lucide-react";
-import { addDaysFromToday } from "../lib/dates";
 import { readSession } from "../lib/auth";
+import { recentSignIns } from "../lib/auditLog";
+import { useStore } from "../store-context";
+import { buildSeedLogs } from "../components/AuditLog";
 import { LogoutDialog } from "../components/LogoutDialog";
 import { SelectMenu } from "../components/SelectMenu";
 
@@ -11,6 +13,10 @@ export function ProfilePage() {
   const [tab, setTab] = useState<Tab>("info");
   const [saved, setSaved] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
+  // The same sign-ins as 审计日志: this session's and the ones on record before it.
+  const { auditLog } = useStore();
+  const signIns = useMemo(() => recentSignIns([...auditLog, ...buildSeedLogs()]), [auditLog]);
+  const current = readSession()?.signedInAt;
 
   const handleSave = () => {
     setSaved(true);
@@ -90,19 +96,16 @@ export function ProfilePage() {
         <div className="text-stone-900">最近登录</div>
         <div className="text-xs text-stone-500 mb-3">仅显示最近 5 次成功登录</div>
         <ul className="divide-y divide-stone-100">
-          {[
-            { time: readSession()?.signedInAt.slice(0, 16) ?? `${addDaysFromToday(0)} 08:12`, ip: "上海 · 218.83.x.x", device: "当前设备 · 本次登录" },
-            { time: `${addDaysFromToday(-1)} 19:54`, ip: "上海 · 218.83.x.x", device: "iPhone · Safari" },
-            { time: `${addDaysFromToday(-2)} 09:03`, ip: "上海 · 218.83.x.x", device: "MacBook · Chrome 124" },
-          ].map((l) => (
-            <li key={l.time} className="py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-0.5 text-sm">
+          {signIns.map((l) => (
+            <li key={l.id} className="py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-0.5 text-sm">
               <div className="flex items-center gap-2 text-stone-700">
                 <Clock className="w-3.5 h-3.5 text-stone-400" />
-                {l.time}
+                {l.timestamp.slice(0, 16)}
               </div>
-              <div className="text-xs text-stone-500">{l.device} · {l.ip}</div>
+              <div className="text-xs text-stone-500">{l.timestamp === current ? "本设备 · 本次登录" : l.ip ? `IP ${l.ip}` : "本设备"}</div>
             </li>
           ))}
+          {!signIns.length && <li className="py-2.5 text-sm text-stone-500">暂无登录记录</li>}
         </ul>
       </div>
       <LogoutDialog open={logoutOpen} onOpenChange={setLogoutOpen} />

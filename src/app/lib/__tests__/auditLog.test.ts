@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { members, packageProducts, reservations, type Reservation } from "../../components/data";
 import { buildSeedLogs } from "../../components/AuditLog";
-import { auditFromActivity, changedFields, classifyActivity } from "../auditLog";
+import { SIGN_IN, auditFromActivity, changedFields, classifyActivity, recentSignIns } from "../auditLog";
 import { addDays, localDate } from "../dates";
 import { demoOrders } from "../demoCommerce";
 import { bookingActivity, grantCard, passActivationText, refundCard, withOrderCards } from "../memberCards";
@@ -90,4 +90,23 @@ describe("the sample entries leave members to 操作记录", () => {
 it("changedFields lists only the fields that changed, under their labels", () => {
   expect(changedFields({ price: 680, name: "月卡" }, { price: 720, name: "月卡" }, { price: "price", name: "name" })).toEqual({ before: { price: 680 }, after: { price: 720 } });
   expect(changedFields({ price: 680 }, { price: 680 }, { price: "price" })).toBeUndefined();
+});
+
+describe("最近登录 reads the sign-ins 审计日志 holds", () => {
+  const signIn = (id: string, timestamp: string, description = SIGN_IN) =>
+    ({ id, actionType: "登录" as const, objectType: "系统配置" as const, objectId: "SYS", description, operator: "林梅", operatorRole: "馆长", timestamp });
+
+  it("lists successful sign-ins only, newest first, at most five", () => {
+    const entries = [
+      signIn("a", "2026-12-20 08:55:00"), signIn("b", "2026-12-22 09:00:00"), signIn("fail", "2026-12-22 08:59:00", "登录失败：用户名或密码错误（用户名「x」）"),
+      signIn("out", "2026-12-22 10:00:00", "管理员退出登录"), signIn("c", "2026-12-15 08:50:00"),
+      ...["d", "e", "f"].map((id, index) => signIn(id, `2026-12-0${index + 1} 08:00:00`)),
+    ];
+    expect(recentSignIns(entries).map((entry) => entry.id)).toEqual(["b", "a", "c", "f", "e"]);
+  });
+
+  it("the sample history has the sign-ins 管理员资料 shows", () => {
+    expect(recentSignIns(buildSeedLogs()).length).toBeGreaterThan(0);
+    expect(recentSignIns(buildSeedLogs()).every((entry) => entry.description === SIGN_IN)).toBe(true);
+  });
 });
