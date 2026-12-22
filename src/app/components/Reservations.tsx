@@ -34,8 +34,8 @@ export function Reservations() {
   const [cancelId, setCancelId] = useState<string | null>(null);
   const [audit, setAudit] = useState<Record<string, string>>({});
   const [cardMemberId, setCardMemberId] = useState<string | null>(null);
-  /** A booking just made: the list opens on its page and marks it, since it sits with its class rather than on top. */
-  const [addedId, setAddedId] = useState<string | null>(null);
+  /** A booking just made or cancelled, marked in the list: a new one sits with its class rather than on top. */
+  const [markedId, setMarkedId] = useState<string | null>(null);
   const enrich = (record: Reservation) => {
     const session = sessions.find((item) => item.id === record.sessionId);
     const template = templates.find((item) => item.id === session?.classId);
@@ -79,9 +79,16 @@ export function Reservations() {
     const action = status === "已取消" ? "管理员取消预约" : status === "未到" ? "管理员标记缺席" : late ? "管理员补签到" : "管理员签到";
     setAudit((previous) => ({ ...previous, [id]: `${action} · ${localMinute()}` }));
     setCancelId(null);
+    // A cancelled booking has nothing left to do in 预约详情, so close it and mark the row instead.
+    // After 签到 or 缺席 it stays open: 补签到 or 撤销 may follow.
+    if (status === "已取消") {
+      setDrawer(null);
+      setMarkedId(id);
+    }
     const charged = booking?.benefit === "扣次 1 次";
+    const what = booking ? `${members.find((item) => item.id === booking.memberId)?.name ?? booking.member} · ${booking.className}（${booking.date.slice(5)} ${booking.time}）` : "";
     setNotice(status === "已取消"
-      ? `预约已取消${charged ? "，冻结的 1 次已退回会员" : ""}，操作记录已保留（当前页面）。`
+      ? `已取消预约：${what}${charged ? "，冻结的 1 次已退回会员" : ""}，已在列表中标出；操作记录已保留。`
       : status === "未到"
         ? `已标记缺席${charged ? "，冻结的 1 次已退回会员，不扣次" : "，月卡权益不受影响"}；出勤统计同步更新。标错了可点「补签到」。`
         : `${late ? "补签到" : "签到"}成功${charged ? `，已扣 1 次，确认消课收入 ¥${Math.round(booking?.chargeValue ?? 0).toLocaleString()}` : passStarts || "，预约状态已更新"}。`);
@@ -112,7 +119,7 @@ export function Reservations() {
     // Open the list on the page the booking sits on, with its class, and mark it.
     const position = [...reservations, booking].sort(byClassTime(localDate(new Date()))).findIndex((item) => item.id === booking.id);
     setPage(Math.floor(position / 5) + 1);
-    setAddedId(booking.id);
+    setMarkedId(booking.id);
     setNotice(`代学员预约成功：${member.name} · ${booking.className}（${booking.date.slice(5)} ${booking.time}），已在列表中标出；会员详情与排课名单已同步。`);
   };
   const selected = typeof drawer === "object" && drawer ? enrich(reservations.find((item) => item.id === drawer.id) ?? drawer) : null;
@@ -153,7 +160,7 @@ export function Reservations() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[960px] text-left text-sm">
             <thead className="bg-slate-50/90 text-slate-600"><tr>{["学员", "课程 / 类型", "上课时间", "老师", "权益处理", "预约状态", "操作"].map((heading) => <th key={heading} className="whitespace-nowrap px-5 py-4 font-medium first:pl-6">{heading}</th>)}</tr></thead>
-            <tbody>{visible.map((record) => <tr key={record.id} className={`border-b border-slate-100 transition hover:bg-slate-50/60 ${record.id === addedId ? "bg-emerald-50/70" : ""}`}>
+            <tbody>{visible.map((record) => <tr key={record.id} className={`border-b border-slate-100 transition hover:bg-slate-50/60 ${record.id === markedId ? "bg-emerald-50/70" : ""}`}>
               <td className="py-5 pl-6 pr-5"><div className="flex items-center gap-3"><div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-base text-slate-600">{record.member.slice(0, 1)}</div><div><p className="font-medium text-slate-900">{record.member}</p><p className="mt-1 text-xs text-slate-500">{record.memberInfo?.phone ?? "—"}</p></div></div></td>
               <td className="px-5 py-5"><div className="flex items-center gap-3 whitespace-nowrap"><span className="font-medium text-slate-800">{record.className}</span><span className={`rounded-lg px-2.5 py-1 text-xs ${record.type === "私教课" ? "bg-blue-50 text-blue-800" : "bg-booking-soft text-emerald-700"}`}>{record.type}</span></div></td>
               <td className="whitespace-nowrap px-5 py-5 tabular-nums">{record.date.slice(5, 7)}月{record.date.slice(8, 10)}日 {record.time}{record.session?.end ? ` – ${record.session.end}` : ""}</td>
