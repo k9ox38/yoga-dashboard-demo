@@ -3,7 +3,7 @@ import { members, packageProducts, reservations, type BenefitEntry, type Member,
 import { addDays, localDate } from "../dates";
 import { demoOrders } from "../demoCommerce";
 import { applyBookingStatus, chargeForBooking, grantCard, refundCard, withOrderCards, withPassActivation } from "../memberCards";
-import { benefitChanges, classWithTime, orderActivity, profileActivity, withBenefitLog, withPassUse, withSeedHistory } from "../memberLedger";
+import { benefitChanges, classWithTime, orderActivity, profileActivity, profileChange, withBenefitLog, withPassUse, withSeedHistory } from "../memberLedger";
 
 const today = localDate();
 const opts = { today, actor: "测试" };
@@ -122,6 +122,16 @@ describe("权益流水 follows what happens to the cards", () => {
 });
 
 describe("操作记录 wording", () => {
+  it("keeps each changed profile field's value before and after, as people read them", () => {
+    const start = { ...who("林晓"), notes: "", wechat: true };
+    expect(profileChange(start, { name: start.name, phone: "139****0000", wechat: false, notes: "改为早课" })).toEqual({
+      description: "编辑会员资料：手机号、微信绑定、备注",
+      before: { 手机号: start.phone, 微信绑定: "已绑定", 备注: "（空）" },
+      after: { 手机号: "139****0000", 微信绑定: "未绑定", 备注: "改为早课" },
+    });
+    expect(profileChange(start, { name: start.name, phone: start.phone, wechat: true, notes: "" })).toBeUndefined();
+  });
+
   it("names the profile fields that changed, and only those", () => {
     const start = who("林晓");
     expect(profileActivity(start, { name: start.name, phone: "1", wechat: start.wechat, notes: "新" })).toBe("编辑会员资料：手机号、备注");

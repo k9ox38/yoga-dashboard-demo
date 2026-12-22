@@ -67,6 +67,8 @@ export function auditFromActivity(member: Pick<Member, "id" | "name">, activity:
     description: `${member.name} · ${activity.description}`,
     ...operator,
     ...(via ? { via } : {}),
+    ...(activity.before ? { before: activity.before } : {}),
+    ...(activity.after ? { after: activity.after } : {}),
   };
 }
 

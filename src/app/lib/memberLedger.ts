@@ -137,12 +137,24 @@ export function orderActivity(order: Pick<DemoOrder, "status" | "packageName" | 
 
 const PROFILE_FIELDS = { name: "姓名", phone: "手机号", wechat: "微信绑定", notes: "备注" } as const;
 
-/** Which profile fields an edit changed, e.g. 编辑会员资料：手机号、备注; undefined when it changed none. */
-export function profileActivity(before: Member, changes: Partial<Member>): string | undefined {
-  const changed = (Object.keys(PROFILE_FIELDS) as Array<keyof typeof PROFILE_FIELDS>)
-    .filter((field) => field in changes && changes[field] !== before[field]);
-  return changed.length ? `编辑会员资料：${changed.map((field) => PROFILE_FIELDS[field]).join("、")}` : undefined;
+type ProfileField = keyof typeof PROFILE_FIELDS;
+/** A profile value as people read it: 已绑定 rather than true, （空） for an empty note. */
+const profileValue = (field: ProfileField, value: unknown) =>
+  field === "wechat" ? (value ? "已绑定" : "未绑定") : value === "" || value == null ? "（空）" : value;
+
+/**
+ * What a profile edit changed: the 操作记录 line (编辑会员资料：手机号、备注) and, under each field's name,
+ * its value before and after for 审计日志. Undefined when the edit changed nothing.
+ */
+export function profileChange(before: Member, changes: Partial<Member>): Pick<MemberActivity, "description" | "before" | "after"> | undefined {
+  const changed = (Object.keys(PROFILE_FIELDS) as ProfileField[]).filter((field) => field in changes && changes[field] !== before[field]);
+  if (!changed.length) return undefined;
+  const values = (source: Partial<Member>) => Object.fromEntries(changed.map((field) => [PROFILE_FIELDS[field], profileValue(field, source[field])]));
+  return { description: `编辑会员资料：${changed.map((field) => PROFILE_FIELDS[field]).join("、")}`, before: values(before), after: values(changes) };
 }
+
+/** Which profile fields an edit changed, e.g. 编辑会员资料：手机号、备注; undefined when it changed none. */
+export const profileActivity = (before: Member, changes: Partial<Member>): string | undefined => profileChange(before, changes)?.description;
 
 /* ─── What the demo's records already say ───────────── */
 

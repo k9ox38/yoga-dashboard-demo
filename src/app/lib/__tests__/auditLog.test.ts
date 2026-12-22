@@ -60,6 +60,12 @@ describe("a 操作记录 line as a 审计日志 row", () => {
     expect(auditFromActivity(linXiao, activity("办理：月卡（订单 ORD-20261221-0201）", "管理员 · 微信"), admin)).toMatchObject({ operator: "林梅", via: "微信" });
   });
 
+  it("carries an edit's values before and after into 变更前 / 变更后", () => {
+    const edited = { ...activity("编辑会员资料：备注"), before: { 备注: "偏好晚间课程" }, after: { 备注: "改为早课" } };
+    expect(auditFromActivity(linXiao, edited, admin)).toMatchObject({ before: { 备注: "偏好晚间课程" }, after: { 备注: "改为早课" } });
+    expect(auditFromActivity(linXiao, activity("签到：深度放松（12-21 18:30）"), admin)).not.toHaveProperty("before");
+  });
+
   it("points at the booking, card or order it was done to, else the member", () => {
     expect(auditFromActivity(linXiao, activity("签到：一对一私教（12-21 15:00）", "管理员", "r11"), admin).objectId).toBe("r11");
     expect(auditFromActivity(linXiao, activity("退款：月卡 ¥680（订单 ORD-20261114-0101），卡包已失效"), admin).objectId).toBe("ORD-20261114-0101");

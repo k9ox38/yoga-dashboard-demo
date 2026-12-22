@@ -23,7 +23,7 @@ import { computeMonthlyStatus } from "./lib/cardStatus";
 import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoReconRecord, type PayChannel } from "./lib/demoCommerce";
 import { alreadyBooked, applyBookingStatus, bookingActivity, canBookClass, cardForOrder, currentPassCard, chargeForBooking, grantCard, lastClassDate, memberActivity, passActivationText, refundCard, withOrderCards, withPassActivation, type BookingEligibility } from "./lib/memberCards";
 import { holdsSeat, seatsLeft } from "./lib/liveClasses";
-import { classWithTime, orderActivity, profileActivity, withBenefitLog, withPassUse, withSeedHistory } from "./lib/memberLedger";
+import { classWithTime, orderActivity, profileChange, withBenefitLog, withPassUse, withSeedHistory } from "./lib/memberLedger";
 import { changedFields, type AuditAction, type AuditEntry, type AuditObject } from "./lib/auditLog";
 import { DEMO_ACCOUNT, readSession } from "./lib/auth";
 import { buildSeedNotices, type Notif } from "./components/Notifications";
@@ -318,13 +318,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         audit("更新", "教练", id, `${next === "禁用" ? "停用" : "启用"}教练「${instructor.name}」`, { before: { status: instructor.status }, after: { status: next } });
       }
     },
-    addMember: (member) => setMembers((prev) => [{ ...member, activities: [createActivity({ description: "登记会员资料", actor: "管理员" }), ...member.activities] }, ...prev]),
+    addMember: (member) => setMembers((prev) => [{ ...member, activities: [{ ...createActivity({ description: "登记会员资料", actor: "管理员" }), after: { 姓名: member.name, 手机号: member.phone } }, ...member.activities] }, ...prev]),
     updateMember: (id, changes) =>
       setMembers((prev) => prev.map((member) => {
         if (member.id !== id) return member;
-        const description = profileActivity(member, changes);
+        // The 操作记录 line names the fields; 审计日志 also shows what they were and became.
+        const change = profileChange(member, changes);
         const next = { ...member, ...changes };
-        return description ? { ...next, activities: [createActivity({ description, actor: "管理员" }), ...next.activities] } : next;
+        return change ? { ...next, activities: [{ ...createActivity({ description: change.description, actor: "管理员" }), before: change.before, after: change.after }, ...next.activities] } : next;
       })),
     addMemberActivity: (id, activity) =>
       setMembers((prev) => prev.map((member) => member.id === id ? { ...member, activities: [createActivity(activity), ...member.activities] } : member)),

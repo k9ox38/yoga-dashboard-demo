@@ -150,6 +150,9 @@ export type MemberActivity = {
   actor: string;
   /** What it was done to, for 审计日志: a booking or card id. Order numbers are read from the description. */
   ref?: string;
+  /** For an edit, the values it changed, for 审计日志's 变更前 / 变更后. */
+  before?: Record<string, unknown>;
+  after?: Record<string, unknown>;
 };
 
 export type Instructor = {
