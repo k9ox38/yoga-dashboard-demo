@@ -415,6 +415,29 @@ export function upcomingGroupLoad(rows: UpcomingSession[]) {
   return { classes: group.length, booked, capacity, rate: capacity ? Math.round((booked / capacity) * 100) : 0 };
 }
 
+/** A class this full is never 偏低, however full the rest of the week is. */
+export const LOW_FILL_CEILING = 60;
+/** 偏低 means booked under this share of the next 7 days' booking rate. */
+export const LOW_FILL_SHARE = 0.75;
+
+/**
+ * The upcoming classes to mark 偏低: public group classes that haven't started or filled, booked under
+ * three quarters of the next 7 days' average (upcomingGroupLoad) and under 60%. Measured against the
+ * week, a quiet week flags only the class that stands out, and a class that catches up loses the mark.
+ * `now` is "YYYY-MM-DD HH:MM" (seconds are ignored).
+ */
+export function lowFillClasses(rows: UpcomingSession[], now: string): { ids: Set<string>; average: number; threshold: number } {
+  const load = upcomingGroupLoad(rows);
+  const average = load.capacity ? (load.booked / load.capacity) * 100 : 0;
+  const threshold = Math.min(LOW_FILL_CEILING, average * LOW_FILL_SHARE);
+  const ids = new Set(rows
+    .filter((row) => row.format === "团课" && row.isVisible && !row.full && row.capacity > 0
+      && `${row.date} ${row.start}` > now.slice(0, 16)
+      && (row.booked / row.capacity) * 100 < threshold)
+    .map((row) => row.id));
+  return { ids, average, threshold };
+}
+
 /** Orders that still need someone to act on them. */
 export function orderTodos(orders: DemoOrder[]) {
   const pick = (status: DemoOrder["status"]) => orders.filter((order) => order.status === status);

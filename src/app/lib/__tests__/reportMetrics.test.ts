@@ -20,6 +20,7 @@ import {
   prepaidBalance,
   recentWeekLabels,
   recentlyActiveMembers,
+  lowFillClasses, upcomingSessions,
 } from "../reportMetrics";
 
 describe("report periods", () => {
@@ -196,5 +197,41 @@ describe("已购卡未上课: passes bought but waiting for the first class", ()
     expect(member.monthlyStatus).toBe("待激活");
     expect(list(frozen).some((row) => row.id === first.id)).toBe(false);
     expect(list(refunded).some((row) => row.id === first.id)).toBe(false);
+  });
+});
+
+describe("偏低: upcoming classes well below the week's booking rate", () => {
+  const today = localDate();
+  const rows = upcomingSessions(classSessions, classTemplates, today);
+  const at = (time: string, day = today) => `${day} ${time}`;
+  const named = (ids: Set<string>) => [...ids].map((id) => `${rows.find((row) => row.id === id)?.className} ${id}`);
+  const withBooked = (booked: Record<string, number>) => rows.map((row) => (row.id in booked ? { ...row, booked: booked[row.id], full: booked[row.id] >= row.capacity } : row));
+
+  it("flags only 产前产后 (2/12) in the sample week, before or after today's classes", () => {
+    expect(named(lowFillClasses(rows, at("06:00")).ids)).toEqual(["产前产后 s6"]);
+    expect(named(lowFillClasses(rows, at("23:00")).ids)).toEqual(["产前产后 s6"]);
+    const { average, threshold } = lowFillClasses(rows, at("06:00"));
+    expect(Math.round(average)).toBe(24);
+    expect(threshold).toBeCloseTo(average * 0.75);
+  });
+
+  it("with the earlier, fuller counts it flags what the old 60% rule did", () => {
+    const fuller = withBooked({ s1: 18, s2: 12, s3: 18, s4: 9, s6: 6, s7: 20, s8: 14 });
+    expect(named(lowFillClasses(fuller, at("06:00")).ids).sort()).toEqual(["产前产后 s6", "进阶强化 s4"].sort());
+  });
+
+  it("a class that catches up loses the mark, and nothing is flagged when none stands out", () => {
+    expect(lowFillClasses(withBooked({ s6: 4 }), at("06:00")).ids.size).toBe(0);
+  });
+
+  it("never flags a class at 60% or more, a started, full, hidden or private class", () => {
+    const busy = withBooked({ s1: 20, s2: 15, s3: 18, s4: 16, s6: 8, s7: 22, s8: 18 });
+    expect(lowFillClasses(busy, at("06:00")).ids.has("s6")).toBe(false); // 67%, under 3/4 of ~97% but not under 60%
+    const quiet = withBooked({ s1: 0 });
+    expect(lowFillClasses(quiet, at("06:00")).ids.has("s1")).toBe(true);
+    expect(lowFillClasses(quiet, at("07:00")).ids.has("s1")).toBe(false); // started
+    const hidden = rows.map((row) => (row.id === "s6" ? { ...row, isVisible: false } : row));
+    expect(lowFillClasses(hidden, at("06:00")).ids.has("s6")).toBe(false);
+    expect([...lowFillClasses(rows, at("06:00")).ids].every((id) => rows.find((row) => row.id === id)?.format === "团课")).toBe(true);
   });
 });

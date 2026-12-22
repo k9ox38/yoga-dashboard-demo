@@ -1,8 +1,8 @@
 import { AlertTriangle, CalendarClock, EyeOff, Sparkles } from "lucide-react";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { Reservation } from "../data";
-import { addDays } from "../../lib/dates";
-import { upcomingGroupLoad, type UpcomingSession } from "../../lib/reportMetrics";
+import { addDays, localDateTime } from "../../lib/dates";
+import { lowFillClasses, upcomingGroupLoad, type UpcomingSession } from "../../lib/reportMetrics";
 import type { ClassStatus } from "../../lib/liveClasses";
 import {
   cancelRate, noShowRate, scheduleSuggestions, weekTotals, type CourseRow, type CourseType, type PeriodFigures, type SlotRow, type Suggestion,
@@ -108,6 +108,7 @@ export const COURSE_METRICS: Array<[string, string]> = [
   ["取消率", "取消 ÷（出勤 + 缺席 + 取消）"],
   ["缺席率", "缺席 ÷（出勤 + 缺席），即预约后未到"],
   ["未来 7 天预约率", "今天起 7 天内公开小班课的已约人数 ÷ 容量"],
+  ["偏低", "尚未开课的公开小班课，预约率低于未来 7 天预约率的 3/4（且低于 60%）"],
 ];
 
 export function CoursesTab({ report, today, onNavigate }: { report: CoursesReport; today: string; onNavigate: (path: string) => void }) {
@@ -134,6 +135,8 @@ export function CoursesTab({ report, today, onNavigate }: { report: CoursesRepor
 function UpcomingSchedule({ rows, todayStatus, today, onSchedule }: { rows: UpcomingSession[]; todayStatus: Record<string, ClassStatus>; today: string; onSchedule: () => void }) {
   const tomorrow = addDays(today, 1);
   const days = [...new Set(rows.map((row) => row.date))];
+  // 偏低 is measured against the week, so it points at the classes that stand out.
+  const low = lowFillClasses(rows, localDateTime());
   return (
     <section className={`${cardClass} overflow-hidden`}>
       <CardHeader title="未来 7 天排课" subtitle="按日期 · 预约人数取自排课 · 今天已开课的课程计入出勤" badge={<LiveBadge />} action={{ label: "去排课", onClick: onSchedule }} />
@@ -146,10 +149,11 @@ function UpcomingSchedule({ rows, todayStatus, today, onSchedule }: { rows: Upco
               <span className="font-medium text-stone-700">{dayLabel(day, today, tomorrow)}</span>
               <span className="tabular-nums text-stone-500">{own.length} 节{load.classes ? ` · 小班已约 ${load.booked}/${load.capacity}` : ""}</span>
             </div>
-            {own.map((row) => <UpcomingRow key={row.id} row={row} status={todayStatus[row.id]} />)}
+            {own.map((row) => <UpcomingRow key={row.id} row={row} status={todayStatus[row.id]} low={low.ids.has(row.id)} />)}
           </div>
         );
       })}
+      {rows.some((row) => row.format === "团课") && <div className="border-t border-stone-100 px-5 py-3 text-xs text-stone-500">偏低：尚未开课、预约率低于未来 7 天平均 {Math.round(low.average)}% 的 3/4（即低于 {Math.round(low.threshold)}%）</div>}
     </section>
   );
 }
@@ -168,9 +172,8 @@ function statusText(status: ClassStatus): { text: string; counted: boolean } {
   return { text: `已开课 · 出勤 ${status.attended}${extra ? ` · ${extra}` : ""}`, counted: true };
 }
 
-function UpcomingRow({ row, status }: { row: UpcomingSession; status?: ClassStatus }) {
+function UpcomingRow({ row, status, low }: { row: UpcomingSession; status?: ClassStatus; low: boolean }) {
   const isPrivate = row.format === "私教";
-  const low = !isPrivate && !row.full && (row.rate ?? 100) < 60;
   const today = status ? statusText(status) : null;
   return (
     <div className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-x-4 gap-y-2 border-t border-stone-100 px-5 py-3 first:border-0 sm:grid-cols-[72px_minmax(0,1fr)_200px]">

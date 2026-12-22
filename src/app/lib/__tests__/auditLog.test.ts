@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { members, packageProducts, reservations, type Reservation } from "../../components/data";
 import { buildSeedLogs } from "../../components/AuditLog";
 import { auditFromActivity, changedFields, classifyActivity } from "../auditLog";
-import { localDate } from "../dates";
+import { addDays, localDate } from "../dates";
 import { demoOrders } from "../demoCommerce";
 import { bookingActivity, grantCard, passActivationText, refundCard, withOrderCards } from "../memberCards";
 import { classWithTime, orderActivity, profileActivity, withSeedHistory } from "../memberLedger";
@@ -28,7 +28,7 @@ describe("审计日志 files every 操作记录 line", () => {
     const lines = [
       ...statuses.flatMap((from) => statuses.filter((to) => to !== from).map((to) => bookingActivity(booking, from, to, 320))),
       passActivationText({ monthlyActivatedAt: undefined, expiry: undefined }, { monthlyActivatedAt: today, expiry: "2027-01-20" })!,
-      passActivationText({ monthlyActivatedAt: today, expiry: "2027-01-20" }, { monthlyActivatedAt: "2026-12-22", expiry: "2027-01-21" })!,
+      passActivationText({ monthlyActivatedAt: today, expiry: addDays(today, 30) }, { monthlyActivatedAt: addDays(today, 1), expiry: addDays(today, 31) })!,
       passActivationText({ monthlyActivatedAt: today, expiry: "2027-01-20" }, { monthlyActivatedAt: undefined, expiry: undefined })!,
       ...(["待支付", "支付失败", "已关闭", "退款中"] as const).map((status) => orderActivity({ status, packageName: "月卡", orderNo: "ORD-20261221-0001" })!),
       profileActivity(linXiao, { phone: "1" })!,
