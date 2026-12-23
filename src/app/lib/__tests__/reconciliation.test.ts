@@ -21,20 +21,48 @@ describe("对账管理's sample records", () => {
     }
   });
 
-  it("count 6 matched, 7 unmatched and 2 with the wrong amount; 孙菲's short bank transfer is one", () => {
+  it("count 7 unmatched and 2 with the wrong amount, the rest matched; 孙菲's short bank transfer is one", () => {
     const count = (status: DemoReconRecord["matchStatus"]) => demoReconRecords.filter((record) => record.matchStatus === status).length;
-    expect([count("已匹配"), count("未匹配"), count("金额不符")]).toEqual([6, 7, 2]);
+    expect([count("未匹配"), count("金额不符")]).toEqual([7, 2]);
+    expect(count("已匹配")).toBe(6 + demoReconRecords.filter((record) => record.id.startsWith("w-")).length);
     const short = demoReconRecords.find((record) => record.channelTradeNo === "BANK-DEMO-MISMATCH")!;
     expect(demoOrders.find((item) => item.orderNo === short.matchedOrderNo)).toMatchObject({ userName: "孙菲", packageName: "季卡", status: "待支付", actualAmount: 1800 });
   });
 });
 
+describe("the sample statement", () => {
+  const routine = demoOrders.filter((item) => item.id.startsWith("g"));
+
+  it("has each routine WeChat order's payment, already matched, with its trade number, amount and time", () => {
+    const wechat = routine.filter((item) => item.payChannel === "微信支付");
+    expect(wechat.length).toBeGreaterThan(10);
+    for (const item of wechat) {
+      expect(demoReconRecords.filter((record) => record.matchedOrderNo === item.orderNo), item.orderNo).toEqual([
+        expect.objectContaining({ channel: "微信支付", channelTradeNo: item.transactionNo, amount: item.actualAmount, tradeTime: item.paidAt, matchStatus: "已匹配" }),
+      ]);
+    }
+  });
+
+  it("leaves routine bank and cash orders unrecorded, as 未对账 gaps", () => {
+    for (const item of routine.filter((order) => order.payChannel !== "微信支付")) {
+      expect(orderReconStatus(item, demoReconRecords).status, item.orderNo).toBe("未对账");
+    }
+  });
+
+  it("lists the newest payment first, with no trade number twice", () => {
+    const times = demoReconRecords.map((record) => record.tradeTime);
+    expect(times).toEqual([...times].sort().reverse());
+    expect(new Set(demoReconRecords.map((record) => record.channelTradeNo)).size).toBe(demoReconRecords.length);
+  });
+});
+
 describe("自动匹配 on the sample data", () => {
-  it("pairs the newest payment with 林晓's order on any day, and never gives an order two payments", () => {
+  it("pairs exactly one payment, the newest, with 林晓's order on any day, and never gives an order two payments", () => {
     for (let offset = -30; offset <= 60; offset += 3) {
       const today = new Date(2026, 11, 23 + offset, 12);
       const orders = buildDemoOrders(today);
-      const { records } = autoMatch(buildDemoReconRecords(orders, today), orders);
+      const { records, matched } = autoMatch(buildDemoReconRecords(orders, today), orders);
+      expect(matched, today.toDateString()).toBe(1);
       const newest = records.find((record) => record.channelTradeNo === "4200002234567890")!;
       expect(orders.find((item) => item.orderNo === newest.matchedOrderNo), today.toDateString()).toMatchObject({ userName: "林晓", packageName: "10 节课时包" });
       const orderNos = records.filter((record) => record.matchStatus !== "未匹配").map((record) => record.matchedOrderNo);

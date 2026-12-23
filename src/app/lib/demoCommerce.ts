@@ -402,9 +402,31 @@ const RECON_SPECS: ReconSpec[] = [
   { id: "r15", channel: "微信支付", channelTradeNo: "4200002234567897", amount: 1750, dayOffset: -6, time: "20:10:00", matchStatus: "未匹配" },
 ];
 
+/**
+ * The channel statement, newest first: the hand-written payments above, plus one for each routine
+ * order paid by WeChat. WeChat Pay reports every payment, so those are on the statement and already
+ * matched, each with its order's trade number, amount and time; they follow the orders from day to
+ * day. Bank transfers and cash are entered by staff, and the routine ones were never entered: they
+ * are the gaps 订单管理 shows as 未对账.
+ */
 export function buildDemoReconRecords(orders: DemoOrder[] = demoOrders, today: Date = new Date()): DemoReconRecord[] {
   const byId = Object.fromEntries(orders.map((order) => [order.id, order]));
-  return RECON_SPECS.map((spec) => {
+  const handWritten = new Set(ORDER_SPECS.map((spec) => spec.id));
+  const statement: DemoReconRecord[] = orders
+    .filter((order) => !handWritten.has(order.id) && order.payChannel === "微信支付" && order.transactionNo && order.paidAt && SOLD_STATUSES.includes(order.status))
+    .map((order) => ({
+      id: `w-${order.id}`,
+      channel: "微信支付",
+      channelTradeNo: order.transactionNo!,
+      amount: order.actualAmount,
+      currency: "CNY",
+      tradeTime: order.paidAt!,
+      matchStatus: "已匹配",
+      matchedOrderNo: order.orderNo,
+      matchedAmount: order.actualAmount,
+      rawData: `${order.transactionNo},${order.actualAmount.toFixed(2)},CNY,${order.paidAt},已匹配`,
+    }));
+  const specs: DemoReconRecord[] = RECON_SPECS.map((spec) => {
     const matched = spec.matchedOrderId ? byId[spec.matchedOrderId] : undefined;
     const tradeTime = shiftLocalDateTime(spec.dayOffset, spec.time, today);
     return {
@@ -420,6 +442,7 @@ export function buildDemoReconRecords(orders: DemoOrder[] = demoOrders, today: D
       rawData: `${spec.channelTradeNo},${spec.amount.toFixed(2)},CNY,${tradeTime},${spec.matchStatus}`,
     };
   });
+  return [...specs, ...statement].sort((a, b) => b.tradeTime.localeCompare(a.tradeTime));
 }
 
 export const demoReconRecords = buildDemoReconRecords();

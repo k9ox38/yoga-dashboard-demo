@@ -385,7 +385,8 @@ function ManualMatchModal({ record: r, orders: ORDERS_REF, fullOrders, claimed, 
         <MF label="订单号" error={err}>
           <Sel value={orderNo} onChange={(v) => { setOrderNo(v); setErr(""); }} full>
             <option value="">— 选择或输入订单 —</option>
-            {ORDERS_REF.map(o => (
+            {/* Orders still free first (newest first within each group); taken ones stay listed, greyed out. */}
+            {[...ORDERS_REF].sort((a, b) => Number(claimed.has(a.no)) - Number(claimed.has(b.no))).map(o => (
               <option key={o.no} value={o.no} disabled={claimed.has(o.no)}>{o.no}（¥{o.amount}）{claimed.has(o.no) ? ` · 已被 ${claimed.get(o.no)} 匹配` : ""}</option>
             ))}
           </Sel>
