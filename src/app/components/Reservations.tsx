@@ -37,7 +37,8 @@ export function Reservations() {
   const [cardMemberId, setCardMemberId] = useState<string | null>(null);
   // Opened from the bell's 已下课 reminder: only that class's bookings, until 查看全部预约.
   const [focusSession, setFocusSession] = useState<string | null>(null);
-  const [confirmAll, setConfirmAll] = useState(false);
+  // Which whole-class action is waiting for confirmation: 全部签到, or marking the rest 缺席.
+  const [confirmAll, setConfirmAll] = useState<null | "签到" | "缺席">(null);
   const location = useLocation();
   const navigate = useNavigate();
   useEffect(() => {
@@ -121,8 +122,20 @@ export function Reservations() {
       updateReservationStatus(booking.id, "已签到");
       setAudit((previous) => ({ ...previous, [booking.id]: `管理员签到 · ${localMinute()}` }));
     }
-    setConfirmAll(false);
+    setConfirmAll(null);
     setNotice(`已为 ${waiting.length} 位学员签到${charged ? `，其中 ${charged} 位扣 1 次，确认消课收入 ¥${Math.round(value).toLocaleString()}` : ""}${activated.length ? `；月卡已激活：${activated.join("、")}` : ""}；出勤统计同步更新。`);
+  };
+  // 其余标记缺席: everyone in the class still 待签到 once it has started, one 缺席 each (no 扣次; a held 1 次 goes back).
+  const markRestAbsent = (sessionId: string) => {
+    const stamp = localDateTime();
+    const rest = waitingBookings(sessionId, reservations).filter((booking) => canMarkAbsent(booking, stamp));
+    const returned = rest.filter((booking) => booking.benefit === "扣次 1 次").length;
+    for (const booking of rest) {
+      updateReservationStatus(booking.id, "未到");
+      setAudit((previous) => ({ ...previous, [booking.id]: `管理员标记缺席 · ${localMinute()}` }));
+    }
+    setConfirmAll(null);
+    setNotice(`已将 ${rest.length} 位学员标记缺席${returned ? `，其中 ${returned} 位冻结的 1 次已退回，不扣次` : "，月卡权益不受影响"}；出勤统计同步更新。标错了可点「补签到」。`);
   };
   const createBooking = (event: FormEvent) => {
     event.preventDefault();
@@ -189,25 +202,31 @@ export function Reservations() {
         const name = templates.find((item) => item.id === session?.classId)?.name ?? "课程";
         const waitingList = waitingBookings(focusSession, rows).filter((item) => canCheckIn(item, now));
         const waiting = waitingList.length;
+        // Only once the class has started can anyone be marked 缺席.
+        const absentable = waitingList.filter((item) => canMarkAbsent(item, now)).length;
+        const absentMode = confirmAll === "缺席";
         return (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
             <span>「{name}」{session ? `${session.date.slice(5)} ${session.start}–${session.end} · ${session.instructor}` : ""} · {waiting ? `待签到 ${waiting} 人，签到后计入出勤` : "已全部签到或标记缺席"}</span>
-            <span className="flex items-center gap-3">
-              {waiting > 0 && <button type="button" onClick={() => setConfirmAll(true)} className="h-8 rounded-md bg-emerald-600 px-3 text-xs font-medium text-white hover:bg-emerald-700">全部签到（{waiting} 人）</button>}
-              <button type="button" onClick={() => { setFocusSession(null); setPage(1); }} className="text-xs text-emerald-700 hover:underline">查看全部预约</button>
+            <span className="flex flex-wrap items-center gap-2">
+              {waiting > 0 && <button type="button" onClick={() => setConfirmAll("签到")} className="h-8 whitespace-nowrap rounded-md bg-emerald-600 px-3 text-xs font-medium text-white hover:bg-emerald-700">全部签到（{waiting} 人）</button>}
+              {absentable > 0 && <button type="button" onClick={() => setConfirmAll("缺席")} className="h-8 whitespace-nowrap rounded-md border border-amber-300 bg-white px-3 text-xs font-medium text-amber-700 hover:bg-amber-50">其余标记缺席（{absentable} 人）</button>}
+              <button type="button" onClick={() => { setFocusSession(null); setPage(1); }} className="h-8 whitespace-nowrap px-1 text-xs text-emerald-700 hover:underline">查看全部预约</button>
             </span>
-            {confirmAll && waiting > 0 && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="presentation" onMouseDown={() => setConfirmAll(false)}>
-                <div role="alertdialog" aria-modal="true" aria-label="全部签到" className="w-full max-w-md rounded-xl bg-white p-6 text-slate-700 shadow-xl" onMouseDown={(event) => event.stopPropagation()}>
-                  <h2 className="text-base font-semibold text-slate-900">全部签到</h2>
-                  <p className="mt-2 text-sm">为「{name}」{session ? `${session.date.slice(5)} ${session.start}` : ""} 的以下 {waiting} 位学员签到：</p>
+            {confirmAll && (absentMode ? absentable : waiting) > 0 && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="presentation" onMouseDown={() => setConfirmAll(null)}>
+                <div role="alertdialog" aria-modal="true" aria-label={absentMode ? "其余标记缺席" : "全部签到"} className="w-full max-w-md rounded-xl bg-white p-6 text-slate-700 shadow-xl" onMouseDown={(event) => event.stopPropagation()}>
+                  <h2 className="text-base font-semibold text-slate-900">{absentMode ? "其余标记缺席" : "全部签到"}</h2>
+                  <p className="mt-2 text-sm">{absentMode ? "将" : "为"}「{name}」{session ? `${session.date.slice(5)} ${session.start}` : ""} 的以下 {absentMode ? absentable : waiting} 位学员{absentMode ? "标记缺席" : "签到"}：</p>
                   <ul className="mt-3 max-h-56 space-y-1.5 overflow-y-auto rounded-lg bg-slate-50 p-3 text-sm">
-                    {waitingList.map((item) => <li key={item.id} className="flex items-center justify-between gap-3"><span>{item.member}</span><span className="text-xs text-slate-500">{item.benefit === "扣次 1 次" ? `${item.pack ?? "课时包"} 扣 1 次` : item.benefit}</span></li>)}
+                    {waitingList.filter((item) => !absentMode || canMarkAbsent(item, now)).map((item) => <li key={item.id} className="flex items-center justify-between gap-3"><span>{item.member}</span><span className="text-xs text-slate-500">{item.benefit === "扣次 1 次" ? (absentMode ? `${item.pack ?? "课时包"} 冻结的 1 次退回` : `${item.pack ?? "课时包"} 扣 1 次`) : item.benefit}</span></li>)}
                   </ul>
-                  <p className="mt-3 text-xs text-slate-500">签到后计入出勤；没来的学员请先在列表中单独标记缺席。</p>
+                  <p className="mt-3 text-xs text-slate-500">{absentMode ? "缺席不扣次，计入缺席率；来了的学员请先在列表中单独签到，标错了可点「补签到」。" : "签到后计入出勤；没来的学员请先在列表中单独标记缺席。"}</p>
                   <div className="mt-5 flex justify-end gap-2">
-                    <button type="button" onClick={() => setConfirmAll(false)} className="h-10 rounded-lg border border-slate-200 px-4 text-sm hover:bg-slate-50">取消</button>
-                    <button type="button" onClick={() => signInAll(focusSession)} className="h-10 rounded-lg bg-emerald-600 px-4 text-sm font-medium text-white hover:bg-emerald-700">确认签到 {waiting} 人</button>
+                    <button type="button" onClick={() => setConfirmAll(null)} className="h-10 rounded-lg border border-slate-200 px-4 text-sm hover:bg-slate-50">取消</button>
+                    {absentMode
+                      ? <button type="button" onClick={() => markRestAbsent(focusSession)} className="h-10 rounded-lg bg-amber-600 px-4 text-sm font-medium text-white hover:bg-amber-700">确认标记 {absentable} 人缺席</button>
+                      : <button type="button" onClick={() => signInAll(focusSession)} className="h-10 rounded-lg bg-emerald-600 px-4 text-sm font-medium text-white hover:bg-emerald-700">确认签到 {waiting} 人</button>}
                   </div>
                 </div>
               </div>

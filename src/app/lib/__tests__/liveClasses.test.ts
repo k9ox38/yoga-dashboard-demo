@@ -245,3 +245,12 @@ describe("classes that ended with members still 待签到", () => {
     for (const item of endedWithWaiting(noon, source())) expect(item.waiting).toBe(waitingBookings(item.session.id, reservations).length);
   });
 });
+
+describe("其余标记缺席", () => {
+  it("takes the class's 待签到 bookings only once the class has started, leaving those signed in alone", () => {
+    const rest = (now: string, bookings: Reservation[] = reservations) => waitingBookings("s1", bookings).filter((item) => canMarkAbsent(item, now)).map((item) => item.member);
+    expect(rest(at("06:59"))).toEqual([]);
+    expect(rest(at("08:30"))).toEqual(["林晓", "孙菲", "叶青", "冯露"]);
+    expect(rest(at("08:30"), twoSignedIn())).toEqual(["叶青", "冯露"]);
+  });
+});
