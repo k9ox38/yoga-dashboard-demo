@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildDemoOrders, buildDemoReconRecords, demoOrders, demoReconRecords, type DemoOrder, type DemoReconRecord } from "../demoCommerce";
-import { RECON_CHANNEL, autoMatch, claimedOrders, matchWarnings, orderReconStatus, unmatchRecord } from "../reconciliation";
+import { RECON_CHANNEL, autoMatch, claimedOrders, insertByTime, matchTo, matchWarnings, orderReconStatus, possibleDuplicates, recordPayment, unmatchRecord } from "../reconciliation";
 
 const order = (orderNo: string, payChannel: DemoOrder["payChannel"], actualAmount: number, paidAt: string, status: DemoOrder["status"] = "已支付") =>
   ({ ...demoOrders[0], id: orderNo, orderNo, payChannel, actualAmount, paidAt, createdAt: paidAt, status }) as DemoOrder;
@@ -164,5 +164,45 @@ describe("取消匹配", () => {
     const undone = unmatchRecord(payment("m", "微信支付", 680, "2026-12-19 10:36:00", { orderNo: "WX-1" }));
     expect(matchWarnings(undone, orders[0])).toEqual(["这笔流水曾与该订单取消匹配"]);
     expect(matchWarnings(undone, orders[1])).toEqual([]);
+  });
+});
+
+describe("登记收款", () => {
+  const bank = order("B-1", "银行卡", 3200, "2026-11-18 10:00:00");
+  const cash = order("C-1", "现金", 630, "2026-11-04 15:00:00");
+  const now = "2026-12-23 12:00:00";
+
+  it("records the payment matched to its order, 已匹配 when the amount agrees and 金额不符 when not", () => {
+    const result = recordPayment(bank, { channelTradeNo: " BANK-123 ", amount: 3200, tradeTime: "2026-11-18 10:20" }, [], now);
+    expect(result).toEqual({ record: expect.objectContaining({ channel: "银行", channelTradeNo: "BANK-123", amount: 3200, tradeTime: "2026-11-18 10:20:00", matchStatus: "已匹配", matchedOrderNo: "B-1", matchedAmount: 3200 }) });
+    const short = recordPayment(cash, { channelTradeNo: "CASH-1", amount: 600, tradeTime: "2026-11-04 15:00" }, [], now);
+    expect("record" in short && short.record).toMatchObject({ channel: "现金", matchStatus: "金额不符" });
+    expect(orderReconStatus(bank, ["record" in result ? result.record : ([] as never)])).toMatchObject({ status: "已对账" });
+  });
+
+  it("refuses a missing or repeated trade number, no amount, a time to come, and an order that has its payment", () => {
+    const taken = payment("x", "银行", 3200, "2026-11-18 10:00:00", { orderNo: "B-1" });
+    expect(recordPayment(bank, { channelTradeNo: "", amount: 0, tradeTime: "" }, [], now)).toEqual({ errors: { channelTradeNo: "请填写流水号或收据号", amount: "请填写到账金额", tradeTime: "请填写到账时间" } });
+    expect(recordPayment(cash, { channelTradeNo: "T-x", amount: 630, tradeTime: "2026-12-24 09:00" }, [taken], now)).toEqual({ errors: { channelTradeNo: "该流水号已在对账管理中，请勿重复登记", tradeTime: "到账时间不能晚于现在" } });
+    expect(recordPayment(bank, { channelTradeNo: "NEW", amount: 3200, tradeTime: "2026-11-18 10:00" }, [taken], now)).toEqual({ errors: { channelTradeNo: "该订单已有对应流水" } });
+  });
+
+  it("points at unmatched payments of the same channel and amount, unless un-matched from this order before", () => {
+    const records = [
+      payment("same", "银行", 3200, "2026-11-19 09:00:00"),
+      payment("other-amount", "银行", 3100, "2026-11-19 09:00:00"),
+      payment("other-channel", "微信支付", 3200, "2026-11-19 09:00:00"),
+      payment("matched", "银行", 3200, "2026-11-19 09:00:00", { orderNo: "B-9" }),
+      { ...payment("rejected", "银行", 3200, "2026-11-19 09:00:00"), rejectedOrderNos: ["B-1"] },
+    ];
+    expect(possibleDuplicates(bank, records).map((record) => record.id)).toEqual(["same"]);
+    expect(matchTo(records[0], bank)).toMatchObject({ matchStatus: "已匹配", matchedOrderNo: "B-1", matchedAmount: 3200 });
+    expect(matchTo(records[1], bank)).toMatchObject({ matchStatus: "金额不符" });
+  });
+
+  it("files the new payment by time in a newest-first list", () => {
+    const list = [payment("a", "银行", 1, "2026-12-20 10:00:00"), payment("b", "银行", 1, "2026-11-01 10:00:00")];
+    expect(insertByTime(list, payment("n", "银行", 1, "2026-11-18 10:00:00")).map((record) => record.id)).toEqual(["a", "n", "b"]);
+    expect(insertByTime(list, payment("o", "银行", 1, "2026-10-01 10:00:00")).map((record) => record.id)).toEqual(["a", "b", "o"]);
   });
 });

@@ -77,3 +77,63 @@ export function autoMatch(records: DemoReconRecord[], orders: DemoOrder[]): { re
   });
   return { records: next, matched };
 }
+
+/** Channels staff enter payments for by hand. WeChat payments come in on the imported statement. */
+export const HAND_ENTERED: PayChannel[] = ["银行卡", "现金", "其他"];
+
+export type PaymentEntry = { channelTradeNo: string; amount: number; tradeTime: string };
+
+/**
+ * 登记收款: a bank, cash or other payment staff enter for an order, matched to it straight away
+ * (金额不符 when the amount differs). Gives the problems instead when it can't be recorded: no or a
+ * repeated trade number, no amount, a time missing or still to come, or an order that already has
+ * its payment.
+ */
+export function recordPayment(order: DemoOrder, entry: PaymentEntry, records: DemoReconRecord[], now: string):
+  { record: DemoReconRecord } | { errors: Partial<Record<keyof PaymentEntry, string>> } {
+  const errors: Partial<Record<keyof PaymentEntry, string>> = {};
+  const tradeNo = entry.channelTradeNo.trim();
+  const tradeTime = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(entry.tradeTime) ? `${entry.tradeTime}:00` : entry.tradeTime;
+  if (!tradeNo) errors.channelTradeNo = "请填写流水号或收据号";
+  else if (records.some((record) => record.channelTradeNo === tradeNo)) errors.channelTradeNo = "该流水号已在对账管理中，请勿重复登记";
+  if (!(entry.amount > 0)) errors.amount = "请填写到账金额";
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(tradeTime)) errors.tradeTime = "请填写到账时间";
+  else if (tradeTime > now) errors.tradeTime = "到账时间不能晚于现在";
+  if (claimedOrders(records).has(order.orderNo)) errors.channelTradeNo = "该订单已有对应流水";
+  if (Object.keys(errors).length) return { errors };
+  return {
+    record: {
+      id: `man-${order.id}-${tradeNo}`,
+      channel: RECON_CHANNEL[order.payChannel],
+      channelTradeNo: tradeNo,
+      amount: entry.amount,
+      currency: "CNY",
+      tradeTime,
+      matchStatus: entry.amount === order.actualAmount ? "已匹配" : "金额不符",
+      matchedOrderNo: order.orderNo,
+      matchedAmount: order.actualAmount,
+      rawData: `${tradeNo},${entry.amount.toFixed(2)},CNY,${tradeTime},手工登记`,
+    },
+  };
+}
+
+/**
+ * Unmatched payments already in 对账管理 that may be this order's money: same channel and amount,
+ * and not one staff have un-matched from this order before. Matching one of them is better than
+ * entering the same money twice.
+ */
+export function possibleDuplicates(order: DemoOrder, records: DemoReconRecord[]): DemoReconRecord[] {
+  return records.filter((record) => record.matchStatus === "未匹配" && record.channel === RECON_CHANNEL[order.payChannel]
+    && record.amount === order.actualAmount && !record.rejectedOrderNos?.includes(order.orderNo));
+}
+
+/** A payment matched to an order by hand: 已匹配 when the amounts agree, otherwise 金额不符. */
+export function matchTo(record: DemoReconRecord, order: DemoOrder): DemoReconRecord {
+  return { ...record, matchStatus: record.amount === order.actualAmount ? "已匹配" : "金额不符", matchedOrderNo: order.orderNo, matchedAmount: order.actualAmount };
+}
+
+/** Puts a payment where it belongs in a newest-first list. */
+export function insertByTime(records: DemoReconRecord[], record: DemoReconRecord): DemoReconRecord[] {
+  const at = records.findIndex((item) => item.tradeTime < record.tradeTime);
+  return at < 0 ? [...records, record] : [...records.slice(0, at), record, ...records.slice(at)];
+}
