@@ -7,7 +7,7 @@ import { MemberCardDrawer } from "./MemberCardDrawer";
 import { DateRangePicker } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
 import { localDateTime, localMinute } from "../lib/dates";
-import { byClassTime, canCheckIn, canMarkAbsent, seatsLeft, sessionsToBook } from "../lib/liveClasses";
+import { byClassTime, canCheckIn, canMarkAbsent, seatsLeft, sessionsToBook, waitingBookings } from "../lib/liveClasses";
 import { alreadyBooked, bookingPackName, withPassActivation } from "../lib/memberCards";
 
 const statusLabels: Record<Reservation["status"], string> = { 已确认: "已预约", 已签到: "已完成", 已取消: "已取消", 未到: "缺席" };
@@ -37,6 +37,7 @@ export function Reservations() {
   const [cardMemberId, setCardMemberId] = useState<string | null>(null);
   // Opened from the bell's 已下课 reminder: only that class's bookings, until 查看全部预约.
   const [focusSession, setFocusSession] = useState<string | null>(null);
+  const [confirmAll, setConfirmAll] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
   useEffect(() => {
@@ -105,6 +106,24 @@ export function Reservations() {
         ? `已标记缺席${charged ? "，冻结的 1 次已退回会员，不扣次" : "，月卡权益不受影响"}；出勤统计同步更新。标错了可点「补签到」。`
         : `${late ? "补签到" : "签到"}成功${charged ? `，已扣 1 次，确认消课收入 ¥${Math.round(booking?.chargeValue ?? 0).toLocaleString()}` : passStarts || "，预约状态已更新"}。`);
   };
+  // 全部签到: everyone in the class still 待签到, one 签到 each, as if signed in one by one.
+  const signInAll = (sessionId: string) => {
+    const stamp = localDateTime();
+    const waiting = waitingBookings(sessionId, reservations).filter((booking) => canCheckIn(booking, stamp));
+    let charged = 0;
+    let value = 0;
+    const activated: string[] = [];
+    for (const booking of waiting) {
+      const member = members.find((item) => item.id === booking.memberId);
+      const after = member && withPassActivation(member, reservations.map((item) => item.id === booking.id ? { ...item, status: "已签到" as const } : item), packages);
+      if (member && !member.monthlyActivatedAt && after?.monthlyActivatedAt) activated.push(`${member.name}（至 ${after.expiry}）`);
+      if (booking.benefit === "扣次 1 次") { charged += 1; value += booking.chargeValue ?? 0; }
+      updateReservationStatus(booking.id, "已签到");
+      setAudit((previous) => ({ ...previous, [booking.id]: `管理员签到 · ${localMinute()}` }));
+    }
+    setConfirmAll(false);
+    setNotice(`已为 ${waiting.length} 位学员签到${charged ? `，其中 ${charged} 位扣 1 次，确认消课收入 ¥${Math.round(value).toLocaleString()}` : ""}${activated.length ? `；月卡已激活：${activated.join("、")}` : ""}；出勤统计同步更新。`);
+  };
   const createBooking = (event: FormEvent) => {
     event.preventDefault();
     const member = members.find((item) => item.id === memberId);
@@ -168,11 +187,31 @@ export function Reservations() {
       {focusSession && (() => {
         const session = sessions.find((item) => item.id === focusSession);
         const name = templates.find((item) => item.id === session?.classId)?.name ?? "课程";
-        const waiting = reservations.filter((item) => item.sessionId === focusSession && item.status === "已确认").length;
+        const waitingList = waitingBookings(focusSession, rows).filter((item) => canCheckIn(item, now));
+        const waiting = waitingList.length;
         return (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
             <span>「{name}」{session ? `${session.date.slice(5)} ${session.start}–${session.end} · ${session.instructor}` : ""} · {waiting ? `待签到 ${waiting} 人，签到后计入出勤` : "已全部签到或标记缺席"}</span>
-            <button type="button" onClick={() => { setFocusSession(null); setPage(1); }} className="text-xs text-emerald-700 hover:underline">查看全部预约</button>
+            <span className="flex items-center gap-3">
+              {waiting > 0 && <button type="button" onClick={() => setConfirmAll(true)} className="h-8 rounded-md bg-emerald-600 px-3 text-xs font-medium text-white hover:bg-emerald-700">全部签到（{waiting} 人）</button>}
+              <button type="button" onClick={() => { setFocusSession(null); setPage(1); }} className="text-xs text-emerald-700 hover:underline">查看全部预约</button>
+            </span>
+            {confirmAll && waiting > 0 && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="presentation" onMouseDown={() => setConfirmAll(false)}>
+                <div role="alertdialog" aria-modal="true" aria-label="全部签到" className="w-full max-w-md rounded-xl bg-white p-6 text-slate-700 shadow-xl" onMouseDown={(event) => event.stopPropagation()}>
+                  <h2 className="text-base font-semibold text-slate-900">全部签到</h2>
+                  <p className="mt-2 text-sm">为「{name}」{session ? `${session.date.slice(5)} ${session.start}` : ""} 的以下 {waiting} 位学员签到：</p>
+                  <ul className="mt-3 max-h-56 space-y-1.5 overflow-y-auto rounded-lg bg-slate-50 p-3 text-sm">
+                    {waitingList.map((item) => <li key={item.id} className="flex items-center justify-between gap-3"><span>{item.member}</span><span className="text-xs text-slate-500">{item.benefit === "扣次 1 次" ? `${item.pack ?? "课时包"} 扣 1 次` : item.benefit}</span></li>)}
+                  </ul>
+                  <p className="mt-3 text-xs text-slate-500">签到后计入出勤；没来的学员请先在列表中单独标记缺席。</p>
+                  <div className="mt-5 flex justify-end gap-2">
+                    <button type="button" onClick={() => setConfirmAll(false)} className="h-10 rounded-lg border border-slate-200 px-4 text-sm hover:bg-slate-50">取消</button>
+                    <button type="button" onClick={() => signInAll(focusSession)} className="h-10 rounded-lg bg-emerald-600 px-4 text-sm font-medium text-white hover:bg-emerald-700">确认签到 {waiting} 人</button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         );
       })()}

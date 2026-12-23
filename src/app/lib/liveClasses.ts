@@ -186,6 +186,10 @@ export function bookingsAhead(reservations: Array<Pick<Reservation, "date" | "st
   });
 }
 
+/** A class's bookings still 待签到 (已确认): the bell's reminder counts them and 预约管理's 全部签到 signs them in. */
+export const waitingBookings = <T extends Pick<Reservation, "sessionId" | "status">>(sessionId: string, reservations: T[]) =>
+  reservations.filter((item) => item.sessionId === sessionId && item.status === "已确认");
+
 export type EndedWaiting = { session: ClassSession; className: string; waiting: number };
 
 /**
@@ -198,7 +202,7 @@ export function endedWithWaiting(now: string, { sessions, templates, reservation
     .map((session) => ({
       session,
       className: templates.find((item) => item.id === session.classId)?.name ?? "课程",
-      waiting: reservations.filter((item) => item.sessionId === session.id && item.status === "已确认").length,
+      waiting: waitingBookings(session.id, reservations).length,
     }))
     .filter((item) => item.waiting > 0)
     .sort((a, b) => `${a.session.date} ${a.session.start}`.localeCompare(`${b.session.date} ${b.session.start}`));

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, instructors, packageProducts, reservations, type ClassSession, type Reservation } from "../../components/data";
 import { addDays, localDate } from "../dates";
-import { bookingsAhead, byClassTime, endedWithWaiting, canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
+import { bookingsAhead, byClassTime, endedWithWaiting, waitingBookings, canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
 import { ALL_COACHES, coachRows, createSampleModel, type ReportFilter } from "../reportSamples";
 
 // Seed sessions and bookings are dated from the real today, so these tests are too.
@@ -236,5 +236,12 @@ describe("classes that ended with members still 待签到", () => {
     expect(endedWithWaiting(at("07:59"), source())).toEqual([]);
     const done = ["r1", "r12", "r13"].reduce((list, id) => withStatus(id, "已签到", list), withStatus("r14", "未到"));
     expect(endedWithWaiting(noon, source(done)).map((item) => item.session.id)).toEqual(["s2"]);
+  });
+
+  it("全部签到 signs in exactly the bell's 待签到: the class's 已确认 bookings, not 缺席 or 已取消", () => {
+    expect(waitingBookings("s1", reservations).map((item) => item.member)).toEqual(["林晓", "孙菲", "叶青", "冯露"]);
+    expect(waitingBookings("s1", withStatus("r13", "未到")).map((item) => item.id)).toEqual(["r1", "r12", "r14"]);
+    expect(waitingBookings("s2", reservations).map((item) => item.id)).toEqual(["r15", "r16"]);
+    for (const item of endedWithWaiting(noon, source())) expect(item.waiting).toBe(waitingBookings(item.session.id, reservations).length);
   });
 });
