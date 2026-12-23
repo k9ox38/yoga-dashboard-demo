@@ -26,7 +26,7 @@ import {
 import { SelectMenu } from "./SelectMenu";
 import { CourseTable, Heatmap } from "./reports/CourseViews";
 import { CoursesTab, buildCoursesReport, type WeekRow } from "./reports/CoursesTab";
-import { RevenueTab, buildRevenueReport } from "./reports/RevenueTab";
+import { RevenueTab, buildRevenueReport, type RevenueReport } from "./reports/RevenueTab";
 import { CoachesTab, buildCoachesReport } from "./reports/CoachesTab";
 import {
   Card, CardHeader, EMERALD, GRID, Insight, KpiGrid, MetricDefinitions, MiniStat, NEUTRAL, SKY, axisTick, buttonClass,
@@ -293,6 +293,8 @@ type ReportData = {
   type: CourseType;
   fillAlert: ReturnType<typeof lowestUpcomingFill>;
   recon: ReturnType<typeof pendingRecon>;
+  /** 营收与财务's report: 需要关注 reads its 未对账 orders, so the two always agree. */
+  revenueReport: Pick<RevenueReport, "unreconciled">;
 };
 
 function incomeInsight(months: FinanceMonth[]): string {
@@ -303,7 +305,7 @@ function incomeInsight(months: FinanceMonth[]): string {
     : `近 12 个月消课确认收入比现金收入多 ${yuan(recognised - cash)}，预收余额在消耗，需要关注新卡销售。`;
 }
 
-function OverviewTab({ data, onMembers, onNavigate }: { data: ReportData; onMembers: () => void; onNavigate: (path: string) => void }) {
+function OverviewTab({ data, onMembers, onNavigate }: { data: ReportData; onMembers: () => void; onNavigate: (path: string, options?: { state?: unknown }) => void }) {
   const totals = data.weeks.reduce((sum, week) => ({ attended: sum.attended + week.attended, absent: sum.absent + week.absent, cancelled: sum.cancelled + week.cancelled }), { attended: 0, absent: 0, cancelled: 0 });
   const attendanceRate = totals.attended + totals.absent ? ((totals.attended / (totals.attended + totals.absent)) * 100).toFixed(1) : "—";
   const cancelRate = totals.attended + totals.absent + totals.cancelled ? ((totals.cancelled / (totals.attended + totals.absent + totals.cancelled)) * 100).toFixed(1) : "—";
@@ -367,7 +369,7 @@ const OVERVIEW_METRICS: Array<[string, string]> = [
 
 type AlertItem = { kind: "预警" | "机会" | "待办"; title: string; detail: string; action: string; onClick: () => void };
 
-function Alerts({ data, onMembers, onNavigate }: { data: ReportData; onMembers: () => void; onNavigate: (path: string) => void }) {
+function Alerts({ data, onMembers, onNavigate }: { data: ReportData; onMembers: () => void; onNavigate: (path: string, options?: { state?: unknown }) => void }) {
   const validRisk = data.risk.filter((member) => member.status === "卡包有效").length;
   const alerts: AlertItem[] = [];
   if (data.fillAlert) {
@@ -390,6 +392,11 @@ function Alerts({ data, onMembers, onNavigate }: { data: ReportData; onMembers: 
   }
   if (data.recon.count) {
     alerts.push({ kind: "待办", title: `${data.recon.count} 笔渠道流水待对账`, detail: `未匹配 ${data.recon.unmatched} · 金额不符 ${data.recon.mismatched} · 合计 ${yuan(data.recon.amount)}`, action: "去对账", onClick: () => onNavigate("/reconciliation") });
+  }
+  // The other side of 对账, as in 营收与财务's 财务待办: paid orders no payment is matched to yet.
+  const unreconciled = data.revenueReport.unreconciled;
+  if (unreconciled.count) {
+    alerts.push({ kind: "待办", title: `${unreconciled.count} 笔已收款订单未对账`, detail: `${unreconciled.byChannel.map(([channel, count]) => `${channel} ${count}`).join(" · ")} · 合计 ${yuan(unreconciled.amount)}`, action: "去核对", onClick: () => onNavigate("/orders", { state: { recon: "未对账" } }) });
   }
   return <section className={`${cardClass} overflow-hidden`}><CardHeader title="需要关注" subtitle="根据当前会员、排课与对账数据生成" />{alerts.length === 0 ? <div className="px-5 py-10 text-center text-sm text-stone-500">暂无需要关注的事项</div> : <div>{alerts.map((item) => <div key={item.title} className="flex gap-3 border-t border-stone-100 px-5 py-3 first:border-0"><span className={`mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg ${item.kind === "机会" ? "bg-emerald-50 text-emerald-700" : item.kind === "待办" ? "bg-sky-50 text-sky-700" : "bg-rose-50 text-rose-700"}`}>{item.kind === "机会" ? <Sparkles className="size-4" /> : item.kind === "待办" ? <BellRing className="size-4" /> : <AlertTriangle className="size-4" />}</span><div className="min-w-0 flex-1"><div className="flex items-start gap-2"><span className={`mt-px shrink-0 rounded px-1.5 py-0.5 text-[10px] ${item.kind === "机会" ? "bg-emerald-50 text-emerald-700" : item.kind === "待办" ? "bg-sky-50 text-sky-700" : "bg-rose-50 text-rose-700"}`}>{item.kind}</span><span className="text-[13px] font-medium leading-5">{item.title}</span></div><div className="mt-1 text-xs text-stone-500">{item.detail}</div></div><button onClick={item.onClick} className="inline-flex min-h-11 shrink-0 items-center text-xs font-medium text-emerald-700 hover:text-emerald-900">{item.action}</button></div>)}</div>}</section>;
 }
