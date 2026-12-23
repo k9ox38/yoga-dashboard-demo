@@ -3,9 +3,9 @@ import type { ClassSession, ClassTemplate, Reservation } from "../components/dat
 /*
  * A day's classes from the live store (排课 and 预约管理), for the reports from today on.
  *
- * The demo has a named booking for only some of each group class's seats, so a group class counts
- * its whole booked count (排课's 已约, which includes the named bookings) as 出勤 once it has
- * started, less the members marked 未到 (缺席). Named bookings marked 已取消 count as 取消.
+ * Every seat has a named booking (排课's 已约 is the seats they hold), so a group class counts
+ * what 预约管理 shows: members signed in (已签到) as 出勤, those marked 未到 as 缺席, and the rest as
+ * 待签到 until someone signs them in or marks them 未到. Bookings marked 已取消 count as 取消.
  * A class that has not started yet is not counted.
  *
  * A private session is one booking: 签到 counts it as taught (the same moment 消课 recognises it),
@@ -27,7 +27,10 @@ export type LiveGroupClass = {
   coach: string;
   capacity: number;
   booked: number;
+  /** Signed in (已签到). */
   attended: number;
+  /** Still 已确认 after the class started: not signed in and not marked 未到 yet. */
+  waiting: number;
   absent: number;
   cancelled: number;
 };
@@ -47,7 +50,7 @@ export type DayClasses = {
 
 /** Where a class stands today, for the schedule list. */
 export type ClassStatus =
-  | { kind: "group"; started: boolean; attended: number; absent: number; cancelled: number }
+  | { kind: "group"; started: boolean; attended: number; waiting: number; absent: number; cancelled: number }
   | { kind: "private"; status: Reservation["status"] | null };
 
 const ACTIVE: Array<Reservation["status"]> = ["已确认", "已签到", "未到"];
@@ -130,7 +133,8 @@ export function classesOn(day: string, now: string, { sessions, templates, reser
       coach: session.instructor,
       capacity: template.capacity,
       booked: session.booked,
-      attended: Math.max(0, session.booked - absent),
+      attended: count("已签到"),
+      waiting: count("已确认"),
       absent,
       cancelled: count("已取消"),
     });
@@ -148,12 +152,13 @@ export function classStatus(session: ClassSession, now: string, { templates, res
     const current = bookings.find((item) => holdsSeat(item.status)) ?? bookings[0];
     return { kind: "private", status: current?.status ?? null };
   }
-  const absent = bookings.filter((item) => item.status === "未到").length;
+  const count = (status: Reservation["status"]) => bookings.filter((item) => item.status === status).length;
   return {
     kind: "group",
     started: hasStarted(session, now),
-    attended: Math.max(0, session.booked - absent),
-    absent,
+    attended: count("已签到"),
+    waiting: count("已确认"),
+    absent: count("未到"),
     cancelled: bookings.filter((item) => item.status === "已取消").length,
   };
 }

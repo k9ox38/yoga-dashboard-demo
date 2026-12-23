@@ -9,29 +9,34 @@ const today = localDate();
 const yesterday = addDays(today, -1);
 const at = (time: string) => `${today} ${time}`;
 const noon = at("12:00");
-const withStatus = (id: string, status: Reservation["status"]) => reservations.map((item) => item.id === id ? { ...item, status } : item);
+const withStatus = (id: string, status: Reservation["status"], bookings: Reservation[] = reservations) => bookings.map((item) => item.id === id ? { ...item, status } : item);
+// 林晓 (r1) and 孙菲 (r12) signed in at 晨间流动.
+const twoSignedIn = () => withStatus("r12", "已签到", withStatus("r1", "已签到"));
 const source = (bookings: Reservation[] = reservations, sessions: ClassSession[] = classSessions) =>
   ({ sessions, templates: classTemplates, reservations: bookings });
 const session = (id: string) => classSessions.find((item) => item.id === id)!;
 
 describe("today's classes from 排课 and 预约管理", () => {
-  it("counts a group class once it has started: its booked count less 未到", () => {
+  it("counts a started group class as 预约管理 shows it: 签到 as 出勤, 未到 as 缺席, the rest 待签到", () => {
     const day = classesOn(today, noon, source());
     expect(day.group.map((cls) => cls.sessionId)).toEqual(["s1", "s2"]);
     expect(day.laterGroup).toBe(1);
     const [s1, s2] = day.group;
     // 林晓, 孙菲, 叶青 and 冯露 are booked; 陈悦 (r2) cancelled.
-    expect(s1).toMatchObject({ coach: "吴安雅", booked: 4, attended: 4, absent: 0, cancelled: 1 });
+    // Nobody has been signed in yet.
+    expect(s1).toMatchObject({ coach: "吴安雅", booked: 4, attended: 0, waiting: 4, absent: 0, cancelled: 1 });
     // 吴桐 (r10) is marked 未到, 宋怡 and 唐佳 are booked; 赵清 (r6) cancelled.
-    expect(s2).toMatchObject({ coach: "陈丽", booked: 3, attended: 2, absent: 1, cancelled: 1 });
+    expect(s2).toMatchObject({ coach: "陈丽", booked: 3, attended: 0, waiting: 2, absent: 1, cancelled: 1 });
     expect(classesOn(today, at("06:59"), source()).group).toHaveLength(0);
     expect(classesOn(today, at("07:00"), source()).group).toHaveLength(1);
   });
 
-  it("marking a member 未到 moves one attendance to 缺席", () => {
-    const after = classesOn(today, noon, source(withStatus("r1", "未到"))).group[0];
-    expect(after).toMatchObject({ attended: 3, absent: 1 });
-    expect(after.attended + after.absent).toBe(after.booked);
+  it("签到 moves a booking from 待签到 to 出勤, and 未到 moves it to 缺席", () => {
+    const signed = classesOn(today, noon, source(twoSignedIn())).group[0];
+    expect(signed).toMatchObject({ attended: 2, waiting: 2, absent: 0 });
+    const missed = classesOn(today, noon, source(withStatus("r1", "未到"))).group[0];
+    expect(missed).toMatchObject({ attended: 0, waiting: 3, absent: 1 });
+    for (const cls of [signed, missed]) expect(cls.attended + cls.waiting + cls.absent).toBe(cls.booked);
   });
 
   it("counts a private session at 签到, whatever the time", () => {
@@ -45,7 +50,8 @@ describe("today's classes from 排课 and 预约管理", () => {
   });
 
   it("gives each class today a status the schedule list can show", () => {
-    expect(classStatus(session("s2"), noon, source())).toEqual({ kind: "group", started: true, attended: 2, absent: 1, cancelled: 1 });
+    expect(classStatus(session("s2"), noon, source())).toEqual({ kind: "group", started: true, attended: 0, waiting: 2, absent: 1, cancelled: 1 });
+    expect(classStatus(session("s1"), noon, source(twoSignedIn()))).toEqual({ kind: "group", started: true, attended: 2, waiting: 2, absent: 0, cancelled: 1 });
     expect(classStatus(session("s3"), noon, source())).toMatchObject({ kind: "group", started: false });
     expect(classStatus(session("s11"), noon, source())).toEqual({ kind: "private", status: "已确认" });
   });
@@ -120,18 +126,20 @@ describe("the report model takes today's classes from the store", () => {
   const untilYesterday = { start: addDays(today, -6), end: yesterday };
 
   it("counts today from the store and leaves earlier days on the sample", () => {
-    const model = build();
-    expect(model.figures(todayOnly)).toMatchObject({
-      groupSessions: 2, privateSessions: 0, sessions: 2, attended: 6, absent: 1, cancelled: 2,
-      classesSource: "live", classesLive: { sessions: 2, attended: 6 },
+    // Two classes have started; nobody is signed in yet, so they are held but no one has attended.
+    expect(build().figures(todayOnly)).toMatchObject({
+      groupSessions: 2, privateSessions: 0, sessions: 2, attended: 0, absent: 1, cancelled: 2,
+      classesSource: "live", classesLive: { sessions: 2, attended: 0 },
     });
+    const model = build(twoSignedIn());
+    expect(model.figures(todayOnly)).toMatchObject({ sessions: 2, attended: 2, absent: 1, cancelled: 2, classesLive: { sessions: 2, attended: 2 } });
     const week = model.figures(lastWeek);
     const before = sample.figures(untilYesterday);
     expect(week.sessions).toBe(before.sessions + 2);
-    expect(week.attended).toBe(before.attended + 6);
+    expect(week.attended).toBe(before.attended + 2);
     expect(week.absent).toBe(before.absent + 1);
     expect(week.cancelled).toBe(before.cancelled + 2);
-    expect(week).toMatchObject({ classesSource: "mixed", classesLive: { sessions: 2, attended: 6 } });
+    expect(week).toMatchObject({ classesSource: "mixed", classesLive: { sessions: 2, attended: 2 } });
     expect(model.figures(untilYesterday)).toMatchObject({ sessions: before.sessions, attended: before.attended, classesSource: "sample", classesLive: null });
   });
 
@@ -146,14 +154,16 @@ describe("the report model takes today's classes from the store", () => {
   });
 
   it("the coach filter keeps only that coach's classes", () => {
-    expect(build().figures(todayOnly, { type: "全部", coach: "陈丽" })).toMatchObject({ groupSessions: 1, attended: 2, absent: 1 });
+    expect(build().figures(todayOnly, { type: "全部", coach: "陈丽" })).toMatchObject({ groupSessions: 1, attended: 0, absent: 1 });
+    expect(build(twoSignedIn()).figures(todayOnly, { type: "全部", coach: "吴安雅" })).toMatchObject({ groupSessions: 1, attended: 2, absent: 0 });
   });
 
   it("a class that matches no usual slot gets its own row, only in periods that include it", () => {
     const extra: ClassSession = { id: "x1", classId: "t2", instructor: "谭美", room: "B 馆", date: today, start: "11:00", end: "12:00", booked: 7, difficulty: 1, isVisible: true };
     const model = build(reservations, [...classSessions, extra]);
     const row = model.figures(todayOnly).slots.find((slot) => slot.time === "11:00");
-    expect(row).toMatchObject({ classId: "t2", coach: "谭美", sessions: 1, attended: 7, classesPerWeek: 1 });
+    // No one is signed in to it, so it is held with no attendance yet.
+    expect(row).toMatchObject({ classId: "t2", coach: "谭美", sessions: 1, attended: 0, classesPerWeek: 1 });
     expect(model.figures(untilYesterday).slots.some((slot) => slot.time === "11:00")).toBe(false);
     expect(model.figures(todayOnly, { type: "全部", coach: "陈丽" }).slots.some((slot) => slot.time === "11:00")).toBe(false);
   });

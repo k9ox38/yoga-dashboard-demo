@@ -106,7 +106,7 @@ const one = (value: number) => value.toFixed(1);
 export const COURSE_METRICS: Array<[string, string]> = [
   ["授课节数", "区间内小班课开课节数 + 私教消课节数；今天的小班课开课后计入，私教签到后计入"],
   ["满班率", "小班课出勤人次 ÷ 排课总容量"],
-  ["出勤率", "出勤 ÷（出勤 + 缺席），取消不计入；今天已开课的小班课按已约人数减去未到计出勤"],
+  ["出勤率", "出勤 ÷（出勤 + 缺席），取消不计入；今天的课程按预约管理的签到计出勤，待签到的暂不计入"],
   ["取消率", "取消 ÷（出勤 + 缺席 + 取消）"],
   ["缺席率", "缺席 ÷（出勤 + 缺席），即预约后未到"],
   ["未来 7 天预约率", "今天起 7 天内公开小班课的已约人数 ÷ 容量"],
@@ -169,8 +169,8 @@ function statusText(status: ClassStatus): { text: string; counted: boolean } {
     if (status.status === "已取消") return { text: "已取消", counted: true };
     return { text: "暂无预约", counted: false };
   }
-  if (!status.started) return { text: "待开课 · 开课后计入出勤", counted: false };
-  const extra = [status.absent ? `未到 ${status.absent}` : "", status.cancelled ? `取消 ${status.cancelled}` : ""].filter(Boolean).join(" · ");
+  if (!status.started) return { text: "待开课 · 签到后计入出勤", counted: false };
+  const extra = [status.waiting ? `待签到 ${status.waiting}` : "", status.absent ? `未到 ${status.absent}` : "", status.cancelled ? `取消 ${status.cancelled}` : ""].filter(Boolean).join(" · ");
   return { text: `已开课 · 出勤 ${status.attended}${extra ? ` · ${extra}` : ""}`, counted: true };
 }
 
