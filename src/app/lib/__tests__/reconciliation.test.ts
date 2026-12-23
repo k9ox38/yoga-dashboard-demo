@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildDemoOrders, buildDemoReconRecords, demoOrders, demoReconRecords, type DemoOrder, type DemoReconRecord } from "../demoCommerce";
-import { RECON_CHANNEL, autoMatch, claimedOrders, insertByTime, matchTo, matchWarnings, orderReconStatus, possibleDuplicates, recordPayment, unmatchRecord } from "../reconciliation";
+import { RECON_CHANNEL, autoMatch, claimedOrders, insertByTime, matchTo, matchWarnings, orderReconStatus, possibleDuplicates, reconLink, recordPayment, unmatchRecord } from "../reconciliation";
 
 const order = (orderNo: string, payChannel: DemoOrder["payChannel"], actualAmount: number, paidAt: string, status: DemoOrder["status"] = "已支付") =>
   ({ ...demoOrders[0], id: orderNo, orderNo, payChannel, actualAmount, paidAt, createdAt: paidAt, status }) as DemoOrder;
@@ -204,5 +204,24 @@ describe("登记收款", () => {
     const list = [payment("a", "银行", 1, "2026-12-20 10:00:00"), payment("b", "银行", 1, "2026-11-01 10:00:00")];
     expect(insertByTime(list, payment("n", "银行", 1, "2026-11-18 10:00:00")).map((record) => record.id)).toEqual(["a", "n", "b"]);
     expect(insertByTime(list, payment("o", "银行", 1, "2026-10-01 10:00:00")).map((record) => record.id)).toEqual(["a", "b", "o"]);
+  });
+});
+
+describe("去对账管理 from an order", () => {
+  it("opens the payment that stands for the order, 已匹配 or 金额不符", () => {
+    const records = [payment("p1", "微信支付", 680, "2026-12-19 10:36:00", { orderNo: "WX-1" }), payment("p2", "银行", 1750, "2026-12-16 16:10:00", { orderNo: "B-1", status: "金额不符" })];
+    expect(reconLink(order("WX-1", "微信支付", 680, "2026-12-19 10:35:00"), records)).toEqual({ orderNo: "WX-1", recordId: "p1" });
+    expect(reconLink(order("B-1", "银行卡", 1800, "2026-12-16 16:05:00", "待支付"), records)).toEqual({ orderNo: "B-1", recordId: "p2" });
+  });
+
+  it("otherwise shows the order's channel on its paid day, ignoring payments left 未匹配", () => {
+    const records = [payment("p3", "现金", 630, "2026-11-04 12:00:00")];
+    expect(reconLink(order("C-1", "现金", 630, "2026-11-04 11:46:00"), records)).toEqual({ orderNo: "C-1", channel: "现金", day: "2026-11-04" });
+    expect(reconLink(order("B-2", "银行卡", 3200, "2026-11-18 09:18:00"), [])).toEqual({ orderNo: "B-2", channel: "银行", day: "2026-11-18" });
+  });
+
+  it("finds 林晓's sample payment on her order's channel and day", () => {
+    const link = reconLink(demoOrders.find((item) => item.id === "o01")!, demoReconRecords);
+    expect(demoReconRecords.filter((record) => record.channel === link.channel && record.tradeTime.startsWith(link.day!)).map((record) => record.channelTradeNo)).toContain("4200002234567890");
   });
 });

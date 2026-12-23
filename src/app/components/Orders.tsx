@@ -4,7 +4,7 @@ import { Search, RefreshCw, Plus, X, ChevronRight, AlertCircle, CheckCircle2, Cl
 import { useStore } from "../store-context";
 import { localDate, localDateTime } from "../lib/dates";
 import { cashReceived, type DemoOrder, type OrderStatus, type PayChannel } from "../lib/demoCommerce";
-import { HAND_ENTERED, RECON_CHANNEL, insertByTime, matchTo, matchWarnings, orderReconStatus, possibleDuplicates, recordPayment, type OrderRecon, type PaymentEntry } from "../lib/reconciliation";
+import { HAND_ENTERED, RECON_CHANNEL, insertByTime, matchTo, matchWarnings, orderReconStatus, possibleDuplicates, reconLink, recordPayment, type OrderRecon, type PaymentEntry } from "../lib/reconciliation";
 import type { DemoReconRecord } from "../lib/demoCommerce";
 import { cardBalanceText, cardForOrder } from "../lib/memberCards";
 import { DateRangePicker } from "./DatePicker";
@@ -244,7 +244,7 @@ export function Orders() {
       </div>
 
       {/* Modals */}
-      {selectedOrder && <OrderDetailDrawer order={selectedOrder} recon={orderReconStatus(selectedOrder, reconRecords)} onReconcile={() => navigate("/reconciliation")} onRecordPayment={HAND_ENTERED.includes(selectedOrder.payChannel) ? () => setModal({ kind: "record_payment", order: selectedOrder }) : undefined} onClose={() => setSelectedId(null)} onOpenMember={members.some((member) => member.id === selectedOrder.memberId) ? () => navigate("/members", { state: { memberId: selectedOrder.memberId, tab: "购卡记录" } }) : undefined} onAction={(action) => { if (action === "pay") setModal({ kind: "confirm_pay", order: selectedOrder }); else if (action === "refund") setModal({ kind: "refund", order: selectedOrder }); else if (action === "confirm_refund") setModal({ kind: "confirm_refund", order: selectedOrder }); else setModal({ kind: "close_order", order: selectedOrder }); }} />}
+      {selectedOrder && <OrderDetailDrawer order={selectedOrder} recon={orderReconStatus(selectedOrder, reconRecords)} onReconcile={() => navigate("/reconciliation", { state: reconLink(selectedOrder, reconRecords) })} onRecordPayment={HAND_ENTERED.includes(selectedOrder.payChannel) ? () => setModal({ kind: "record_payment", order: selectedOrder }) : undefined} onClose={() => setSelectedId(null)} onOpenMember={members.some((member) => member.id === selectedOrder.memberId) ? () => navigate("/members", { state: { memberId: selectedOrder.memberId, tab: "购卡记录" } }) : undefined} onAction={(action) => { if (action === "pay") setModal({ kind: "confirm_pay", order: selectedOrder }); else if (action === "refund") setModal({ kind: "refund", order: selectedOrder }); else if (action === "confirm_refund") setModal({ kind: "confirm_refund", order: selectedOrder }); else setModal({ kind: "close_order", order: selectedOrder }); }} />}
       {modal.kind === "record_payment" && <RecordPaymentModal order={modal.order} records={reconRecords} onClose={() => setModal({ kind: "none" })} onRecord={recordOrderPayment} onMatchExisting={matchExistingPayment} />}
       {modal.kind === "offline"        && <OfflineOrderModal members={memberOptions} packages={packageOptions} onClose={() => setModal({ kind: "none" })} onSubmit={submitOffline} />}
       {modal.kind === "confirm_pay"    && <ConfirmModal title="确认支付" desc={`确认将订单 ${modal.order.orderNo} 标记为「已支付」？\n实付金额 ¥${modal.order.actualAmount.toLocaleString()}。\n${cardNote(modal.order, "pay")}`} confirmLabel="确认已支付" confirmCls="bg-emerald-600 hover:bg-emerald-700 text-white" onClose={() => setModal({ kind: "none" })} onConfirm={() => confirmPay(modal.order)} />}
@@ -310,7 +310,7 @@ const RECON_BADGE: Record<OrderRecon["status"], string> = {
 function ReconSection({ recon, onReconcile, onRecordPayment }: { recon: OrderRecon; onReconcile: () => void; onRecordPayment?: () => void }) {
   return (
     <section>
-      <div className="flex items-center justify-between gap-3"><div className="text-xs text-[#6B7280]">对账</div><button onClick={onReconcile} className="text-xs text-emerald-700 hover:underline">去对账管理</button></div>
+      <div className="flex items-center justify-between gap-3"><div className="text-xs text-[#6B7280]">对账</div><button onClick={onReconcile} className="text-xs text-emerald-700 hover:underline">{"record" in recon ? "查看流水" : "去对账管理"}</button></div>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
         <span className={`rounded-full px-2 py-0.5 text-xs ${RECON_BADGE[recon.status]}`}>{recon.status}</span>
         {"record" in recon

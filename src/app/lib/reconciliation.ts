@@ -137,3 +137,15 @@ export function insertByTime(records: DemoReconRecord[], record: DemoReconRecord
   const at = records.findIndex((item) => item.tradeTime < record.tradeTime);
   return at < 0 ? [...records, record] : [...records.slice(0, at), record, ...records.slice(at)];
 }
+
+/**
+ * Where 订单管理's 去对账管理 takes staff: the payment that stands for the order, or else the
+ * payments on the order's channel and paid day, where its money most likely is.
+ */
+export type ReconLink = { orderNo: string; recordId?: string; channel?: ReconChannel; day?: string };
+
+export function reconLink(order: Pick<DemoOrder, "orderNo" | "payChannel" | "paidAt" | "createdAt">, records: DemoReconRecord[]): ReconLink {
+  const record = records.find((item) => item.matchStatus !== "未匹配" && item.matchedOrderNo === order.orderNo);
+  if (record) return { orderNo: order.orderNo, recordId: record.id };
+  return { orderNo: order.orderNo, channel: RECON_CHANNEL[order.payChannel], day: (order.paidAt ?? order.createdAt).slice(0, 10) };
+}

@@ -1,8 +1,9 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { useStore } from "../store-context";
 import { RefreshCw, Upload, Zap, X, Eraser, Eye, Link2, Unlink, FileText } from "lucide-react";
 import { ordersRefFromDemo, type DemoOrder, type DemoReconRecord } from "../lib/demoCommerce";
-import { autoMatch as matchAutomatically, claimedOrders, matchWarnings, unmatchRecord } from "../lib/reconciliation";
+import { autoMatch as matchAutomatically, claimedOrders, matchWarnings, unmatchRecord, type ReconLink } from "../lib/reconciliation";
 import { localDateTime } from "../lib/dates";
 import { DateRangePicker } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
@@ -65,6 +66,20 @@ export function Reconciliation() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo,   setDateTo]   = useState("");
   const [autoMsg,  setAutoMsg]  = useState("");
+  // Opened from an order in 订单管理 (去对账管理 / 查看流水): its payment, or the payments where its money most likely is.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [focus, setFocus] = useState<ReconLink | null>(null);
+  useEffect(() => {
+    const link = location.state as ReconLink | null;
+    if (!link?.orderNo) return;
+    const record = link.recordId ? records.find((item) => item.id === link.recordId) : undefined;
+    if (record) { setFocus(null); setModal({ kind: "detail", record }); }
+    else if (link.channel && link.day) { setFocus(link); setFChannel(link.channel); setFStatus(""); setDateFrom(link.day); setDateTo(link.day); }
+    // Only once: coming back to this page later shows the whole statement.
+    navigate(".", { replace: true, state: null });
+  }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const clearFocus = () => { setFocus(null); setDateFrom(""); setDateTo(""); setFChannel(""); setFStatus(""); };
 
   const filtered = useMemo(() => records.filter((r) => {
     if (fChannel && r.channel     !== fChannel) return false;
@@ -167,7 +182,7 @@ export function Reconciliation() {
         </Sel>
         <DateRangePicker from={dateFrom} to={dateTo} onChange={(from, to) => { setDateFrom(from); setDateTo(to); }} />
         <div className="flex-1" />
-        <button onClick={() => { setDateFrom(""); setDateTo(""); setFChannel(""); setFStatus(""); }}
+        <button onClick={clearFocus}
           className="h-9 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-600 flex items-center gap-1.5">
           <Eraser className="w-3.5 h-3.5" /> 清除范围
         </button>
@@ -184,6 +199,16 @@ export function Reconciliation() {
           <RefreshCw className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      {focus && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
+          {claimedOrders(records).has(focus.orderNo)
+            ? <span>订单 <span className="font-mono text-xs">{focus.orderNo}</span> 已与流水 <span className="font-mono text-xs">{claimedOrders(records).get(focus.orderNo)}</span> 匹配</span>
+            : <span>订单 <span className="font-mono text-xs">{focus.orderNo}</span> 尚无对应流水 · 显示 {focus.day} 的{focus.channel}流水 {filtered.length} 笔{filtered.some((r) => r.matchStatus === "未匹配") ? "，点「匹配」将预选该订单"
+              : focus.channel === "微信支付" ? "，均已匹配其他订单" : "，没有未匹配的，可回到订单详情「登记收款」"}</span>}
+          <button onClick={clearFocus} className="text-xs text-emerald-700 hover:underline">查看全部流水</button>
+        </div>
+      )}
 
       {/* Stat cards */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
@@ -258,7 +283,7 @@ export function Reconciliation() {
       {modal.kind === "import"       && <ImportModal onClose={() => setModal({ kind: "none" })} onSubmit={doImport} />}
       {modal.kind === "detail"       && <DetailModal record={modal.record} onClose={() => setModal({ kind: "none" })} onMatchClick={() => setModal({ kind: "manual_match", record: modal.record })} onUnmatchClick={() => setModal({ kind: "unmatch", record: modal.record })} />}
       {modal.kind === "unmatch"      && <UnmatchModal record={modal.record} order={orders.find((o) => o.orderNo === modal.record.matchedOrderNo)} onClose={() => setModal({ kind: "detail", record: modal.record })} onSubmit={(reason) => doUnmatch(modal.record, reason)} />}
-      {modal.kind === "manual_match" && <ManualMatchModal record={modal.record} orders={ORDERS_REF} fullOrders={orders} claimed={claimedOrders(records, modal.record.id)} onClose={() => setModal({ kind: "none" })} onSubmit={(no) => doManualMatch(modal.record, no)} />}
+      {modal.kind === "manual_match" && <ManualMatchModal record={modal.record} orders={ORDERS_REF} fullOrders={orders} claimed={claimedOrders(records, modal.record.id)} initialOrderNo={focus && !claimedOrders(records, modal.record.id).has(focus.orderNo) ? focus.orderNo : undefined} onClose={() => setModal({ kind: "none" })} onSubmit={(no) => doManualMatch(modal.record, no)} />}
     </div>
   );
 }
@@ -420,10 +445,13 @@ function UnmatchModal({ record: r, order, onClose, onSubmit }: {
 
 /* ─── Manual match modal ─────────────────────────── */
 
-function ManualMatchModal({ record: r, orders: ORDERS_REF, fullOrders, claimed, onClose, onSubmit }: {
-  record: ReconRecord; orders: Array<{ no: string; amount: number }>; fullOrders: DemoOrder[]; claimed: Map<string, string>; onClose: () => void; onSubmit: (orderNo: string) => void;
+function ManualMatchModal({ record: r, orders: ORDERS_REF, fullOrders, claimed, initialOrderNo, onClose, onSubmit }: {
+  record: ReconRecord; orders: Array<{ no: string; amount: number }>; fullOrders: DemoOrder[]; claimed: Map<string, string>;
+  /** The order staff came from in 订单管理, chosen to start with. */
+  initialOrderNo?: string;
+  onClose: () => void; onSubmit: (orderNo: string) => void;
 }) {
-  const [orderNo, setOrderNo] = useState(r.matchedOrderNo ?? "");
+  const [orderNo, setOrderNo] = useState(r.matchedOrderNo ?? initialOrderNo ?? "");
   const [err, setErr] = useState("");
 
   const previewOrder = ORDERS_REF.find(o => o.no === orderNo.trim());
