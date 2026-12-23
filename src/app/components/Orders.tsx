@@ -4,7 +4,7 @@ import { Search, RefreshCw, Plus, X, ChevronRight, AlertCircle, CheckCircle2, Cl
 import { useStore } from "../store-context";
 import { localDate, localDateTime } from "../lib/dates";
 import { cashReceived, type DemoOrder, type OrderStatus, type PayChannel } from "../lib/demoCommerce";
-import { HAND_ENTERED, RECON_CHANNEL, insertByTime, matchTo, matchWarnings, orderReconStatus, payConfirmNote, possibleDuplicates, reconLink, recordPayment, type OrderRecon, type PaymentEntry } from "../lib/reconciliation";
+import { HAND_ENTERED, RECON_CHANNEL, confirmRefundLine, insertByTime, matchTo, matchWarnings, orderReconOverall, orderReconStatus, payConfirmNote, refundRecon, wechatRefundNo, type RefundRecon, possibleDuplicates, reconLink, recordPayment, type OrderRecon, type PaymentEntry } from "../lib/reconciliation";
 import type { DemoReconRecord } from "../lib/demoCommerce";
 import { cardBalanceText, cardForOrder } from "../lib/memberCards";
 import { DateRangePicker } from "./DatePicker";
@@ -78,7 +78,8 @@ export function Orders() {
   }, [location.key, location.state]);
 
   // Each order's 对账 status, from the same records as 对账管理.
-  const reconOf = useMemo(() => new Map(orders.map((o) => [o.id, orderReconStatus(o, reconRecords).status])), [orders, reconRecords]);
+  // Both directions count: a refunded order is 已对账 only when its refund is on the statement too.
+  const reconOf = useMemo(() => new Map(orders.map((o) => [o.id, orderReconOverall(o, reconRecords)])), [orders, reconRecords]);
   const reconCount = (status: OrderRecon["status"]) => orders.filter((o) => reconOf.get(o.id) === status).length;
   const filtered = useMemo(() => orders.filter((o) => {
     if (search && !o.orderNo.includes(search) && !o.userName.includes(search)) return false;
@@ -111,9 +112,17 @@ export function Orders() {
     payOrder(o.id);
     setModal({ kind: "none" });
   };
-  const confirmRefund = (o: Order) => {
+  // 确认退款 pays the money back, so its refund line goes into 对账管理, matched to the order.
+  const confirmRefund = (o: Order, tradeNo: string): string | undefined => {
+    const result = confirmRefundLine(o, tradeNo, reconRecords, localDateTime());
+    if ("error" in result) return result.error;
     refundOrder(o.id);
+    updateReconRecords((prev) => insertByTime(prev, result.record));
+    recordAudit({ actionType: "创建", objectType: "对账", objectId: result.record.channelTradeNo,
+      description: `登记退款流水 ${result.record.channelTradeNo}（${result.record.channel} 退款 −¥${result.record.amount.toLocaleString()}）→ 订单 ${o.orderNo}（${o.userName} · ${o.packageName}）`,
+      after: { 类型: "退款", 渠道: result.record.channel, 流水号: result.record.channelTradeNo, 退款金额: result.record.amount, 匹配状态: result.record.matchStatus } });
     setModal({ kind: "none" });
+    return undefined;
   };
   /** What paying or refunding this order does to the member's cards, in words. */
   const cardNote = (o: Order, step: "pay" | "refund_request" | "refund"): string => {
@@ -251,12 +260,12 @@ export function Orders() {
       </div>
 
       {/* Modals */}
-      {selectedOrder && <OrderDetailDrawer order={selectedOrder} recon={orderReconStatus(selectedOrder, reconRecords)} onReconcile={() => navigate("/reconciliation", { state: reconLink(selectedOrder, reconRecords) })} onRecordPayment={HAND_ENTERED.includes(selectedOrder.payChannel) ? () => setModal({ kind: "record_payment", order: selectedOrder }) : undefined} onClose={() => setSelectedId(null)} onOpenMember={members.some((member) => member.id === selectedOrder.memberId) ? () => navigate("/members", { state: { memberId: selectedOrder.memberId, tab: "购卡记录" } }) : undefined} onAction={(action) => { if (action === "pay") setModal({ kind: "confirm_pay", order: selectedOrder }); else if (action === "refund") setModal({ kind: "refund", order: selectedOrder }); else if (action === "confirm_refund") setModal({ kind: "confirm_refund", order: selectedOrder }); else setModal({ kind: "close_order", order: selectedOrder }); }} />}
+      {selectedOrder && <OrderDetailDrawer order={selectedOrder} recon={orderReconStatus(selectedOrder, reconRecords)} refund={refundRecon(selectedOrder, reconRecords)} overall={orderReconOverall(selectedOrder, reconRecords)} onReconcile={() => navigate("/reconciliation", { state: reconLink(selectedOrder, reconRecords) })} onRecordPayment={HAND_ENTERED.includes(selectedOrder.payChannel) ? () => setModal({ kind: "record_payment", order: selectedOrder }) : undefined} onClose={() => setSelectedId(null)} onOpenMember={members.some((member) => member.id === selectedOrder.memberId) ? () => navigate("/members", { state: { memberId: selectedOrder.memberId, tab: "购卡记录" } }) : undefined} onAction={(action) => { if (action === "pay") setModal({ kind: "confirm_pay", order: selectedOrder }); else if (action === "refund") setModal({ kind: "refund", order: selectedOrder }); else if (action === "confirm_refund") setModal({ kind: "confirm_refund", order: selectedOrder }); else setModal({ kind: "close_order", order: selectedOrder }); }} />}
       {modal.kind === "record_payment" && <RecordPaymentModal order={modal.order} records={reconRecords} onClose={() => setModal({ kind: "none" })} onRecord={recordOrderPayment} onMatchExisting={matchExistingPayment} />}
       {modal.kind === "offline"        && <OfflineOrderModal members={memberOptions} packages={packageOptions} onClose={() => setModal({ kind: "none" })} onSubmit={submitOffline} />}
       {modal.kind === "confirm_pay"    && <ConfirmModal title="确认支付" desc={`确认将订单 ${modal.order.orderNo} 标记为「已支付」？\n实付金额 ¥${modal.order.actualAmount.toLocaleString()}。\n${cardNote(modal.order, "pay")}`} note={payConfirmNote(modal.order, reconRecords)} confirmLabel={payConfirmNote(modal.order, reconRecords).tone === "warn" ? "仍确认已支付" : "确认已支付"} confirmCls="bg-emerald-600 hover:bg-emerald-700 text-white" onClose={() => setModal({ kind: "none" })} onConfirm={() => confirmPay(modal.order)} />}
       {modal.kind === "refund"         && <RefundModal order={modal.order} cardNote={cardNote(modal.order, "refund_request")} onClose={() => setModal({ kind: "none" })} onSubmit={(amount, reason) => submitRefund(modal.order, amount, reason)} />}
-      {modal.kind === "confirm_refund" && <ConfirmModal title="确认退款" desc={`确认向 ${modal.order.userName} 退款 ¥${(modal.order.refundAmount ?? modal.order.actualAmount).toLocaleString()}？\n退款原因：${modal.order.refundReason ?? "—"}\n${cardNote(modal.order, "refund")}\n操作不可撤销，请确认无误。`} confirmLabel="确认退款" confirmCls="bg-rose-600 hover:bg-rose-700 text-white" onClose={() => setModal({ kind: "none" })} onConfirm={() => confirmRefund(modal.order)} />}
+      {modal.kind === "confirm_refund" && <RefundConfirmModal order={modal.order} desc={`确认向 ${modal.order.userName} 退款 ¥${(modal.order.refundAmount ?? modal.order.actualAmount).toLocaleString()}？\n退款原因：${modal.order.refundReason ?? "—"}\n${cardNote(modal.order, "refund")}\n操作不可撤销，请确认无误。`} onClose={() => setModal({ kind: "none" })} onConfirm={(tradeNo) => confirmRefund(modal.order, tradeNo)} />}
       {modal.kind === "close_order"    && <ConfirmModal title="关闭订单" desc={`确认关闭订单 ${modal.order.orderNo}？\n关闭后订单无法恢复，用户将无法继续支付。`} confirmLabel="确认关闭" confirmCls="bg-rose-600 hover:bg-rose-700 text-white" onClose={() => setModal({ kind: "none" })} onConfirm={() => closeOrder(modal.order)} />}
     </div>
   );
@@ -264,10 +273,14 @@ export function Orders() {
 
 /* ─── Order detail drawer ────────────────────────── */
 
-function OrderDetailDrawer({ order: o, recon, onReconcile, onRecordPayment, onClose, onAction, onOpenMember }: {
+function OrderDetailDrawer({ order: o, recon, refund, overall, onReconcile, onRecordPayment, onClose, onAction, onOpenMember }: {
   order: Order; onClose: () => void;
-  /** Where the order stands in 对账管理. */
+  /** Where the order's payment stands in 对账管理. */
   recon: OrderRecon;
+  /** Its refund line, for a refunded order. */
+  refund?: RefundRecon;
+  /** Both directions together, as the list shows it. */
+  overall: OrderRecon["status"];
   onReconcile: () => void;
   /** 登记收款: offered for orders paid by bank, cash or other, whose payments staff enter by hand. */
   onRecordPayment?: () => void;
@@ -292,7 +305,7 @@ function OrderDetailDrawer({ order: o, recon, onReconcile, onRecordPayment, onCl
           <section><div className="text-xs text-[#6B7280]">套餐</div><div className="mt-2 text-sm font-medium text-stone-900">{o.packageName}</div><div className="mt-1 font-mono text-xs text-[#6B7280]">{o.packageCode}</div></section>
           <section className="rounded-xl bg-stone-50 p-4"><div className="space-y-3 text-sm"><AmountRow label="原价" value={`¥${o.totalAmount.toLocaleString()}`} /><AmountRow label="积分抵扣" value={o.pointsDeduction ? `-¥${o.pointsDeduction.toLocaleString()}` : "—"} /><div className="border-t border-stone-200 pt-3"><AmountRow label="实付金额" value={`¥${o.actualAmount.toLocaleString()}`} bold /></div></div></section>
           <section><div className="text-xs text-[#6B7280]">支付渠道</div><div className="mt-2 text-sm text-stone-800">{o.payChannel}</div></section>
-          <ReconSection recon={recon} onReconcile={onReconcile} onRecordPayment={onRecordPayment} />
+          <ReconSection recon={recon} refund={refund} overall={overall} onReconcile={onReconcile} onRecordPayment={onRecordPayment} />
           <section><div className="mb-4 text-sm font-medium text-stone-900">订单进度</div><div className="relative space-y-6 pl-7 before:absolute before:bottom-2 before:left-[7px] before:top-2 before:w-px before:bg-stone-200"><Timeline label="创建时间" time={o.createdAt} active />{o.paidAt && <Timeline label="支付时间" time={o.paidAt} />}{o.refundedAt && <Timeline label="退款时间" time={o.refundedAt} />}</div></section>
           {o.refundReason && <section className="rounded-lg border border-stone-200 p-4"><div className="text-xs text-[#6B7280]">退款原因</div><div className="mt-2 text-sm leading-6 text-stone-800">{o.refundReason}</div></section>}
         </div>
@@ -314,21 +327,33 @@ const RECON_BADGE: Record<OrderRecon["status"], string> = {
   已对账: "bg-emerald-50 text-emerald-700", 金额不符: "bg-rose-50 text-rose-600", 未对账: "bg-amber-50 text-amber-700", 无需对账: "bg-stone-100 text-stone-500",
 };
 
-function ReconSection({ recon, onReconcile, onRecordPayment }: { recon: OrderRecon; onReconcile: () => void; onRecordPayment?: () => void }) {
+function ReconSection({ recon, refund, overall, onReconcile, onRecordPayment }: { recon: OrderRecon; refund?: RefundRecon; overall: OrderRecon["status"]; onReconcile: () => void; onRecordPayment?: () => void }) {
   return (
     <section>
       <div className="flex items-center justify-between gap-3"><div className="text-xs text-[#6B7280]">对账</div><button onClick={onReconcile} className="text-xs text-emerald-700 hover:underline">{"record" in recon ? "查看流水" : "去对账管理"}</button></div>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-        <span className={`rounded-full px-2 py-0.5 text-xs ${RECON_BADGE[recon.status]}`}>{recon.status}</span>
+        <span className={`rounded-full px-2 py-0.5 text-xs ${RECON_BADGE[overall]}`}>{overall}</span>
+        {refund && <span className="text-xs text-stone-400">收款</span>}
         {"record" in recon
           ? <span className="text-stone-700">{recon.record.channel} · <span className="font-mono text-xs">{recon.record.channelTradeNo}</span> · ¥{recon.record.amount.toLocaleString()} · {recon.record.tradeTime.slice(5, 16)}</span>
           : <span className="text-stone-500">{recon.status === "未对账" ? "已收款，暂无对应的渠道流水" : "未收款，无需对账"}</span>}
       </div>
+      {"record" in recon && recon.difference !== 0 && (
+        <div className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{refund ? "收款" : ""}流水比订单{recon.difference < 0 ? "少" : "多"} ¥{Math.abs(recon.difference).toLocaleString()}，需人工核查</div>
+      )}
       {recon.status === "未对账" && (onRecordPayment
         ? <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800"><span>银行转账、现金需手工登记收款</span><button onClick={onRecordPayment} className="h-7 rounded-md bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-700">登记收款</button></div>
         : <div className="mt-2 text-xs text-stone-400">微信流水由对账单导入，请在对账管理中匹配</div>)}
-      {"record" in recon && recon.difference !== 0 && (
-        <div className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">流水比订单{recon.difference < 0 ? "少" : "多"} ¥{Math.abs(recon.difference).toLocaleString()}，需人工核查</div>
+      {refund && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-xs text-stone-400">退款</span>
+          {"record" in refund
+            ? <span className="text-stone-700">{refund.record.channel} · <span className="font-mono text-xs">{refund.record.channelTradeNo}</span> · <span className="text-rose-600">−¥{refund.record.amount.toLocaleString()}</span> · {refund.record.tradeTime.slice(5, 16)}</span>
+            : <span className="text-xs text-amber-700">退款未对账：对账管理中暂无该订单的退款流水</span>}
+        </div>
+      )}
+      {refund && "record" in refund && refund.difference !== 0 && (
+        <div className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">退款流水比应退金额{refund.difference < 0 ? "少" : "多"} ¥{Math.abs(refund.difference).toLocaleString()}，需人工核查</div>
       )}
     </section>
   );
@@ -393,6 +418,40 @@ function RecordPaymentModal({ order: o, records, onClose, onRecord, onMatchExist
         )}
       </div>
       <ModalFooter onClose={onClose} onSubmit={submit} label="登记并匹配" />
+    </Modal>
+  );
+}
+
+/* ─── 确认退款 ─────────────────────────────────────── */
+
+/** 确认退款, with the refund line it puts into 对账管理: WeChat numbers its own refunds; cash and bank need staff's 收据号 or 流水号. */
+function RefundConfirmModal({ order: o, desc, onClose, onConfirm }: {
+  order: Order; desc: string; onClose: () => void;
+  /** Gives the problem back when the refund line can't be recorded. */
+  onConfirm: (tradeNo: string) => string | undefined;
+}) {
+  const wechat = o.payChannel === "微信支付";
+  const [tradeNo, setTradeNo] = useState(wechat ? wechatRefundNo(o) : `${o.transactionNo ?? o.orderNo}-R`);
+  const [err, setErr] = useState("");
+  const amount = o.refundAmount ?? o.actualAmount;
+  const channel = RECON_CHANNEL[o.payChannel];
+  return (
+    <Modal title="确认退款" onClose={onClose}>
+      <div className="p-6 space-y-4">
+        <p className="text-sm text-stone-700 whitespace-pre-line leading-relaxed">{desc}</p>
+        <div className="rounded-lg bg-stone-50 px-4 py-3 text-xs leading-5 text-stone-600">
+          <div className="mb-1 font-medium text-stone-700">对账</div>
+          {wechat
+            ? <><div>退款原路退回微信，退款流水 <span className="font-mono">{tradeNo}</span>（−¥{amount.toLocaleString()}）将记入对账管理并自动匹配该订单。</div>{err && <div className="mt-1 text-rose-600">{err}</div>}</>
+            : <>
+                <div className="mb-2">确认后记入对账管理：{channel} 退款 −¥{amount.toLocaleString()}，自动匹配该订单。</div>
+                <MF label={channel === "现金" ? "退款收据号" : "退款流水号"} error={err}>
+                  <input value={tradeNo} onChange={(e) => { setTradeNo(e.target.value); setErr(""); }} className={`${inp(err)} font-mono`} />
+                </MF>
+              </>}
+        </div>
+      </div>
+      <ModalFooter onClose={onClose} onSubmit={() => setErr(onConfirm(tradeNo) ?? "")} label="确认退款" cls="bg-rose-600 hover:bg-rose-700 text-white" />
     </Modal>
   );
 }

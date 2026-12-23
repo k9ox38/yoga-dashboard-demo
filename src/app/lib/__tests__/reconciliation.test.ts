@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildDemoOrders, buildDemoReconRecords, demoOrders, demoReconRecords, type DemoOrder, type DemoReconRecord } from "../demoCommerce";
-import { RECON_CHANNEL, autoMatch, claimedOrders, insertByTime, matchTo, matchWarnings, orderReconStatus, payConfirmNote, possibleDuplicates, reconLink, recordPayment, unmatchRecord, unreconciledOrders } from "../reconciliation";
+import { RECON_CHANNEL, autoMatch, claimedOrders, confirmRefundLine, isRefund, orderReconOverall, refundRecon, wechatRefundNo, insertByTime, matchTo, matchWarnings, orderReconStatus, payConfirmNote, possibleDuplicates, reconLink, recordPayment, unmatchRecord, unreconciledOrders } from "../reconciliation";
 
 const order = (orderNo: string, payChannel: DemoOrder["payChannel"], actualAmount: number, paidAt: string, status: DemoOrder["status"] = "已支付") =>
   ({ ...demoOrders[0], id: orderNo, orderNo, payChannel, actualAmount, paidAt, createdAt: paidAt, status }) as DemoOrder;
@@ -8,23 +8,26 @@ const payment = (id: string, channel: DemoReconRecord["channel"], amount: number
   ({ id, channel, channelTradeNo: `T-${id}`, amount, currency: "CNY", tradeTime, matchStatus: matched?.status ?? (matched ? "已匹配" : "未匹配"), matchedOrderNo: matched?.orderNo, rawData: "" }) as DemoReconRecord;
 
 describe("对账管理's sample records", () => {
-  it("never match two payments to one order", () => {
-    const orderNos = demoReconRecords.filter((record) => record.matchStatus !== "未匹配").map((record) => record.matchedOrderNo);
-    expect(new Set(orderNos).size).toBe(orderNos.length);
+  it("never match two payments, or two refunds, to one order", () => {
+    for (const refund of [false, true]) {
+      const orderNos = demoReconRecords.filter((record) => isRefund(record) === refund && record.matchStatus !== "未匹配").map((record) => record.matchedOrderNo);
+      expect(new Set(orderNos).size).toBe(orderNos.length);
+    }
   });
 
-  it("match each payment to an order on the same channel and day", () => {
+  it("match each payment to an order on the same channel and paid day, and each refund on its refund day", () => {
     for (const record of demoReconRecords.filter((item) => item.matchedOrderNo)) {
       const matched = demoOrders.find((item) => item.orderNo === record.matchedOrderNo)!;
       expect(RECON_CHANNEL[matched.payChannel], record.channelTradeNo).toBe(record.channel);
-      expect((matched.paidAt ?? matched.createdAt).slice(0, 10), record.channelTradeNo).toBe(record.tradeTime.slice(0, 10));
+      const day = isRefund(record) ? matched.refundedAt! : matched.paidAt ?? matched.createdAt;
+      expect(day.slice(0, 10), record.channelTradeNo).toBe(record.tradeTime.slice(0, 10));
     }
   });
 
   it("count 7 unmatched and 2 with the wrong amount, the rest matched; 孙菲's short bank transfer is one", () => {
     const count = (status: DemoReconRecord["matchStatus"]) => demoReconRecords.filter((record) => record.matchStatus === status).length;
     expect([count("未匹配"), count("金额不符")]).toEqual([7, 2]);
-    expect(count("已匹配")).toBe(6 + demoReconRecords.filter((record) => record.id.startsWith("w-")).length);
+    expect(count("已匹配")).toBe(6 + demoReconRecords.filter((record) => record.id.startsWith("w-") || isRefund(record)).length);
     const short = demoReconRecords.find((record) => record.channelTradeNo === "BANK-DEMO-MISMATCH")!;
     expect(demoOrders.find((item) => item.orderNo === short.matchedOrderNo)).toMatchObject({ userName: "孙菲", packageName: "季卡", status: "待支付", actualAmount: 1800 });
   });
@@ -37,7 +40,7 @@ describe("the sample statement", () => {
     const wechat = routine.filter((item) => item.payChannel === "微信支付");
     expect(wechat.length).toBeGreaterThan(10);
     for (const item of wechat) {
-      expect(demoReconRecords.filter((record) => record.matchedOrderNo === item.orderNo), item.orderNo).toEqual([
+      expect(demoReconRecords.filter((record) => !isRefund(record) && record.matchedOrderNo === item.orderNo), item.orderNo).toEqual([
         expect.objectContaining({ channel: "微信支付", channelTradeNo: item.transactionNo, amount: item.actualAmount, tradeTime: item.paidAt, matchStatus: "已匹配" }),
       ]);
     }
@@ -65,8 +68,10 @@ describe("自动匹配 on the sample data", () => {
       expect(matched, today.toDateString()).toBe(1);
       const newest = records.find((record) => record.channelTradeNo === "4200002234567890")!;
       expect(orders.find((item) => item.orderNo === newest.matchedOrderNo), today.toDateString()).toMatchObject({ userName: "林晓", packageName: "10 节课时包" });
-      const orderNos = records.filter((record) => record.matchStatus !== "未匹配").map((record) => record.matchedOrderNo);
-      expect(new Set(orderNos).size, today.toDateString()).toBe(orderNos.length);
+      for (const refund of [false, true]) {
+        const orderNos = records.filter((record) => isRefund(record) === refund && record.matchStatus !== "未匹配").map((record) => record.matchedOrderNo);
+        expect(new Set(orderNos).size, today.toDateString()).toBe(orderNos.length);
+      }
     }
   });
 });
@@ -261,5 +266,60 @@ describe("确认支付's 对账 note", () => {
     expect(payConfirmNote(order("W-1", "微信支付", 680, "2026-12-16 16:05:00", "待支付"), [])).toEqual({ tone: "none", lines: ["对账管理中暂无该订单的流水，确认后订单显示为「未对账」"] });
     const over = payment("o", "银行", 1900, "2026-12-16 16:10:00", { orderNo: "B-1", status: "金额不符" });
     expect(payConfirmNote(unpaid, [over]).lines[0]).toContain("比订单多 ¥100");
+  });
+});
+
+describe("refunds in 对账", () => {
+  const refunded = (no: string, channel: DemoOrder["payChannel"], paid: number, refund: number, refundedAt: string) =>
+    ({ ...order(no, channel, paid, "2026-11-14 10:00:00", "已退款"), refundAmount: refund, refundedAt, transactionNo: "4200001111111111" }) as DemoOrder;
+  const refundOut = (id: string, channel: DemoReconRecord["channel"], amount: number, tradeTime: string, matched?: { orderNo: string; status?: DemoReconRecord["matchStatus"] }) =>
+    ({ ...payment(id, channel, amount, tradeTime, matched), kind: "退款" }) as DemoReconRecord;
+
+  it("puts every finished sample refund on the statement, matched, on its refund day", () => {
+    for (const item of demoOrders.filter((order) => order.status === "已退款")) {
+      expect(refundRecon(item, demoReconRecords), item.orderNo).toMatchObject({ status: "已对账", record: { kind: "退款", amount: item.refundAmount, tradeTime: item.refundedAt } });
+    }
+    expect(demoReconRecords.filter(isRefund).length).toBe(demoOrders.filter((order) => order.status === "已退款").length);
+  });
+
+  it("keeps the two directions apart: a refund line is not the order's payment", () => {
+    const item = refunded("R-1", "微信支付", 680, 680, "2026-11-17 16:41:00");
+    const records = [refundOut("out", "微信支付", 680, "2026-11-17 16:41:00", { orderNo: "R-1" })];
+    expect(orderReconStatus(item, records)).toEqual({ status: "未对账" });
+    expect(refundRecon(item, records)).toMatchObject({ status: "已对账", difference: 0 });
+    expect(claimedOrders(records).size).toBe(0);
+    expect(claimedOrders(records, undefined, "退款").get("R-1")).toBe("T-out");
+  });
+
+  it("counts a refunded order as 已对账 only when both its payment and its refund are matched", () => {
+    const item = refunded("R-1", "微信支付", 680, 680, "2026-11-17 16:41:00");
+    const paymentIn = payment("in", "微信支付", 680, "2026-11-14 10:00:00", { orderNo: "R-1" });
+    const out = refundOut("out", "微信支付", 680, "2026-11-17 16:41:00", { orderNo: "R-1" });
+    expect(orderReconOverall(item, [paymentIn, out])).toBe("已对账");
+    expect(orderReconOverall(item, [paymentIn])).toBe("未对账");
+    expect(orderReconOverall(item, [out])).toBe("未对账");
+    expect(orderReconOverall(item, [paymentIn, { ...out, amount: 600, matchStatus: "金额不符" }])).toBe("金额不符");
+    expect(unreconciledOrders([item], [paymentIn])).toMatchObject({ count: 1 });
+    const refunding: DemoOrder = { ...item, status: "退款中", refundedAt: undefined };
+    expect(orderReconOverall(refunding, [paymentIn])).toBe("已对账");
+  });
+
+  it("auto-matches a refund to the refunded order with the same refund amount, channel and refund day", () => {
+    const orders = [refunded("R-1", "微信支付", 680, 680, "2026-11-17 16:41:00"), { ...order("P-1", "微信支付", 680, "2026-11-17 16:00:00") }];
+    const { records } = autoMatch([refundOut("out", "微信支付", 680, "2026-11-17 16:42:00")], orders);
+    expect(records[0]).toMatchObject({ matchStatus: "已匹配", matchedOrderNo: "R-1", matchedAmount: 680 });
+    expect(matchWarnings(refundOut("x", "微信支付", 680, "2026-11-18 09:00:00"), orders[0])).toEqual(["日期不同：流水 2026-11-18，退款 2026-11-17"]);
+    expect(matchWarnings(refundOut("x", "微信支付", 680, "2026-11-17 16:00:00"), orders[1])).toEqual(["订单状态为「已支付」，尚未完成退款"]);
+  });
+
+  it("确认退款 numbers WeChat refunds itself and needs a number for cash or bank, once per order", () => {
+    const wx = { ...order("W-1", "微信支付", 680, "2026-12-01 10:00:00", "退款中"), transactionNo: "4200002223953612", refundAmount: 680 } as DemoOrder;
+    expect(wechatRefundNo(wx)).toBe("5000002223953612");
+    expect(confirmRefundLine(wx, "", [], "2026-12-23 12:00:00")).toEqual({ record: expect.objectContaining({ kind: "退款", channel: "微信支付", channelTradeNo: "5000002223953612", amount: 680, tradeTime: "2026-12-23 12:00:00", matchStatus: "已匹配", matchedOrderNo: "W-1" }) });
+    const cash = { ...order("C-1", "现金", 680, "2026-12-14 11:30:00", "退款中"), refundAmount: 680 } as DemoOrder;
+    expect(confirmRefundLine(cash, " ", [], "2026-12-23 12:00:00")).toEqual({ error: "请填写退款凭证号" });
+    expect(confirmRefundLine(cash, "CASH-R-1", [payment("t", "现金", 1, "2026-12-01 10:00:00")], "2026-12-23 12:00:00")).toMatchObject({ record: { channel: "现金", channelTradeNo: "CASH-R-1" } });
+    expect(confirmRefundLine(cash, "T-t", [payment("t", "现金", 1, "2026-12-01 10:00:00")], "2026-12-23 12:00:00")).toEqual({ error: "该凭证号已在对账管理中，请勿重复登记" });
+    expect(confirmRefundLine(cash, "CASH-R-2", [refundOut("o", "现金", 680, "2026-12-20 10:00:00", { orderNo: "C-1" })], "2026-12-23 12:00:00")).toEqual({ error: "该订单已有退款流水" });
   });
 });

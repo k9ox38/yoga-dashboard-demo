@@ -1,6 +1,7 @@
 import { addDays, addDaysFromToday, daysBetween, localDate, shiftLocalDateTime } from "./dates";
 import { members, packageProducts, type Member, type PackageProduct } from "../components/data";
 import { SAMPLE_CHANNEL_SHARES, SAMPLE_REFUND_PACKAGE, ledgerStart, planMonth, stableRandom } from "./reportSamples";
+import { refundLine, wechatRefundNo } from "./reconciliation";
 
 export type OrderStatus = "待支付" | "已支付" | "退款中" | "已退款" | "支付失败" | "已关闭";
 export type PayChannel = "微信支付" | "现金" | "银行卡" | "其他";
@@ -44,6 +45,8 @@ export type DemoReconRecord = {
   rawData: string;
   /** Orders this payment was matched to and then un-matched from (取消匹配): 自动匹配 won't pair them again. */
   rejectedOrderNos?: string[];
+  /** Which way the money went: 收款 in (the default) or 退款 out. A refund's amount is what was paid back, kept positive. */
+  kind?: "收款" | "退款";
 };
 
 type OrderSpec = {
@@ -405,8 +408,8 @@ const RECON_SPECS: ReconSpec[] = [
 ];
 
 /**
- * The channel statement, newest first: the hand-written payments above, plus one for each routine
- * order paid by WeChat. WeChat Pay reports every payment, so those are on the statement and already
+ * The channel statement, newest first: the hand-written payments above, one for each routine order
+ * paid by WeChat, and a refund line for each finished refund. WeChat Pay reports every payment, so those are on the statement and already
  * matched, each with its order's trade number, amount and time; they follow the orders from day to
  * day. Bank transfers and cash are entered by staff, and the routine ones were never entered: they
  * are the gaps 订单管理 shows as 未对账.
@@ -444,7 +447,12 @@ export function buildDemoReconRecords(orders: DemoOrder[] = demoOrders, today: D
       rawData: `${spec.channelTradeNo},${spec.amount.toFixed(2)},CNY,${tradeTime},${spec.matchStatus}`,
     };
   });
-  return [...specs, ...statement].sort((a, b) => b.tradeTime.localeCompare(a.tradeTime));
+  // Every finished refund is on the statement too, matched to its order: WeChat reports its own
+  // refunds, and cash or bank ones were recorded when staff confirmed them (确认退款).
+  const refunds = orders
+    .filter((order) => order.status === "已退款" && order.refundedAt)
+    .map((order) => refundLine(order, order.payChannel === "微信支付" ? wechatRefundNo(order) : `${order.transactionNo ?? order.orderNo}-R`, order.refundedAt!, `wr-${order.id}`));
+  return [...specs, ...statement, ...refunds].sort((a, b) => b.tradeTime.localeCompare(a.tradeTime));
 }
 
 export const demoReconRecords = buildDemoReconRecords();

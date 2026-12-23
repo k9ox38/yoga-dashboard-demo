@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router";
 import { useStore } from "../store-context";
 import { RefreshCw, Upload, Zap, X, Eraser, Eye, Link2, Unlink, FileText } from "lucide-react";
 import { ordersRefFromDemo, type DemoOrder, type DemoReconRecord } from "../lib/demoCommerce";
-import { autoMatch as matchAutomatically, claimedOrders, matchWarnings, unmatchRecord, type ReconLink } from "../lib/reconciliation";
+import { autoMatch as matchAutomatically, claimedOrders, isRefund, matchTo, matchWarnings, unmatchRecord, type ReconLink } from "../lib/reconciliation";
 import { localDateTime } from "../lib/dates";
 import { DateRangePicker } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
@@ -55,7 +55,11 @@ const channelBadge: Record<Channel, string> = {
 export function Reconciliation() {
   const { orders, reconRecords: records, updateReconRecords, resetReconRecords, recordAudit } = useStore();
   // How a payment and an order read in 审计日志.
-  const paymentLabel = (r: ReconRecord) => `${r.channelTradeNo}（${r.channel} ¥${r.amount.toLocaleString()}）`;
+  const paymentLabel = (r: ReconRecord) => `${r.channelTradeNo}（${r.channel} ${isRefund(r) ? "退款 −" : ""}¥${r.amount.toLocaleString()}）`;
+  // What a line can be matched to: paid orders for a payment, refunded orders (at their refund amount) for a refund.
+  const optionsFor = (r: ReconRecord) => isRefund(r)
+    ? orders.filter((o) => o.status === "已退款").map((o) => ({ no: o.orderNo, amount: o.refundAmount ?? o.actualAmount }))
+    : ORDERS_REF;
   const orderLabel = (orderNo: string) => { const o = orders.find((item) => item.orderNo === orderNo); return o ? `${orderNo}（${o.userName} · ${o.packageName}）` : orderNo; };
   // Orders that can be matched, from the same ledger as 订单管理.
   const ORDERS_REF = useMemo(() => ordersRefFromDemo(orders), [orders]);
@@ -63,6 +67,7 @@ export function Reconciliation() {
   const [modal, setModal]     = useState<ModalState>({ kind: "none" });
   const [fChannel, setFChannel] = useState<"" | Channel>("");
   const [fStatus,  setFStatus]  = useState<"" | MatchStatus>("");
+  const [fKind,    setFKind]    = useState<"" | "收款" | "退款">("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo,   setDateTo]   = useState("");
   const [autoMsg,  setAutoMsg]  = useState("");
@@ -79,15 +84,16 @@ export function Reconciliation() {
     // Only once: coming back to this page later shows the whole statement.
     navigate(".", { replace: true, state: null });
   }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const clearFocus = () => { setFocus(null); setDateFrom(""); setDateTo(""); setFChannel(""); setFStatus(""); };
+  const clearFocus = () => { setFocus(null); setDateFrom(""); setDateTo(""); setFChannel(""); setFStatus(""); setFKind(""); };
 
   const filtered = useMemo(() => records.filter((r) => {
     if (fChannel && r.channel     !== fChannel) return false;
     if (fStatus  && r.matchStatus !== fStatus)  return false;
+    if (fKind    && (isRefund(r) ? "退款" : "收款") !== fKind) return false;
     if (dateFrom && r.tradeTime.slice(0,10) < dateFrom) return false;
     if (dateTo   && r.tradeTime.slice(0,10) > dateTo)   return false;
     return true;
-  }), [records, fChannel, fStatus, dateFrom, dateTo]);
+  }), [records, fChannel, fStatus, fKind, dateFrom, dateTo]);
 
   const stats = useMemo(() => ({
     total:       filtered.length,
@@ -110,19 +116,15 @@ export function Reconciliation() {
 
   /* Manual match */
   const doManualMatch = (record: ReconRecord, orderNo: string) => {
-    // One payment per order: an order another payment stands for can't be matched again.
-    if (claimedOrders(records, record.id).has(orderNo)) return;
-    const order = ORDERS_REF.find(o => o.no === orderNo);
-    const status: MatchStatus = order
-      ? (order.amount === record.amount ? "已匹配" : "金额不符")
-      : "未匹配";
-    setRecords(prev => prev.map(r => r.id === record.id
-      ? { ...r, matchStatus: status, matchedOrderNo: order?.no, matchedAmount: order?.amount }
-      : r
-    ));
-    if (order) recordAudit({ actionType: "更新", objectType: "对账", objectId: record.channelTradeNo,
-      description: `手动匹配流水 ${paymentLabel(record)} → 订单 ${orderLabel(order.no)}，状态「${status}」`,
-      before: { 匹配状态: record.matchStatus, 匹配订单: record.matchedOrderNo ?? "—" }, after: { 匹配状态: status, 匹配订单: order.no } });
+    // One payment, and one refund, per order: an order another line of the same kind stands for can't be matched again.
+    if (claimedOrders(records, record.id, isRefund(record) ? "退款" : "收款").has(orderNo)) return;
+    const order = orders.find(o => o.orderNo === orderNo);
+    if (!order) { setModal({ kind: "none" }); return; }
+    const matched = matchTo(record, order);
+    setRecords(prev => prev.map(r => r.id === record.id ? matched : r));
+    recordAudit({ actionType: "更新", objectType: "对账", objectId: record.channelTradeNo,
+      description: `手动匹配流水 ${paymentLabel(record)} → 订单 ${orderLabel(order.orderNo)}，状态「${matched.matchStatus}」`,
+      before: { 匹配状态: record.matchStatus, 匹配订单: record.matchedOrderNo ?? "—" }, after: { 匹配状态: matched.matchStatus, 匹配订单: order.orderNo } });
     setModal({ kind: "none" });
   };
 
@@ -148,7 +150,9 @@ export function Reconciliation() {
         id: `imp_${Date.now()}_${i}`,
         channel,
         channelTradeNo: parts[0]?.trim() ?? `IMP-${Date.now()}-${i}`,
-        amount: parseFloat(parts[1]?.trim() ?? "0") || 0,
+        // A negative amount is money paid back: a refund line.
+        amount: Math.abs(parseFloat(parts[1]?.trim() ?? "0") || 0),
+        ...((parseFloat(parts[1]?.trim() ?? "0") || 0) < 0 ? { kind: "退款" as const } : {}),
         currency: "CNY",
         tradeTime: parts[3]?.trim() ?? now,
         matchStatus: "未匹配",
@@ -179,6 +183,11 @@ export function Reconciliation() {
         <Sel value={fStatus} onChange={(v) => setFStatus(v as "" | MatchStatus)}>
           <option value="">全部状态</option>
           {(["已匹配","未匹配","金额不符"] as MatchStatus[]).map(s => <option key={s}>{s}</option>)}
+        </Sel>
+        <Sel value={fKind} onChange={(v) => setFKind(v as "" | "收款" | "退款")}>
+          <option value="">收款与退款</option>
+          <option value="收款">收款</option>
+          <option value="退款">退款</option>
         </Sel>
         <DateRangePicker from={dateFrom} to={dateTo} onChange={(from, to) => { setDateFrom(from); setDateTo(to); }} />
         <div className="flex-1" />
@@ -243,7 +252,8 @@ export function Reconciliation() {
             <span className="font-mono text-xs text-stone-600 truncate pr-2">{r.channelTradeNo}</span>
             {/* Amount */}
             <div className="text-right">
-              <span className="text-sm tabular-nums text-stone-900">¥{r.amount.toLocaleString()}</span>
+              <span className={`text-sm tabular-nums ${isRefund(r) ? "text-rose-600" : "text-stone-900"}`}>{isRefund(r) ? "−" : ""}¥{r.amount.toLocaleString()}</span>
+              {isRefund(r) && <div className="text-[11px] text-rose-500">退款</div>}
               {r.matchStatus === "金额不符" && r.matchedAmount && (
                 <div className="text-xs text-rose-500">≠ ¥{r.matchedAmount.toLocaleString()}</div>
               )}
@@ -283,7 +293,7 @@ export function Reconciliation() {
       {modal.kind === "import"       && <ImportModal onClose={() => setModal({ kind: "none" })} onSubmit={doImport} />}
       {modal.kind === "detail"       && <DetailModal record={modal.record} onClose={() => setModal({ kind: "none" })} onMatchClick={() => setModal({ kind: "manual_match", record: modal.record })} onUnmatchClick={() => setModal({ kind: "unmatch", record: modal.record })} />}
       {modal.kind === "unmatch"      && <UnmatchModal record={modal.record} order={orders.find((o) => o.orderNo === modal.record.matchedOrderNo)} onClose={() => setModal({ kind: "detail", record: modal.record })} onSubmit={(reason) => doUnmatch(modal.record, reason)} />}
-      {modal.kind === "manual_match" && <ManualMatchModal record={modal.record} orders={ORDERS_REF} fullOrders={orders} claimed={claimedOrders(records, modal.record.id)} initialOrderNo={focus && !claimedOrders(records, modal.record.id).has(focus.orderNo) ? focus.orderNo : undefined} onClose={() => setModal({ kind: "none" })} onSubmit={(no) => doManualMatch(modal.record, no)} />}
+      {modal.kind === "manual_match" && <ManualMatchModal record={modal.record} orders={optionsFor(modal.record)} fullOrders={orders} claimed={claimedOrders(records, modal.record.id, isRefund(modal.record) ? "退款" : "收款")} initialOrderNo={focus && !isRefund(modal.record) && !claimedOrders(records, modal.record.id).has(focus.orderNo) ? focus.orderNo : undefined} onClose={() => setModal({ kind: "none" })} onSubmit={(no) => doManualMatch(modal.record, no)} />}
     </div>
   );
 }
@@ -362,9 +372,10 @@ function DetailModal({ record: r, onClose, onMatchClick, onUnmatchClick }: {
           <DR label="币种">{r.currency}</DR>
           <DR label="渠道流水号"><span className="font-mono text-xs">{r.channelTradeNo}</span></DR>
           <DR label="交易时间"><span className="font-mono text-xs">{r.tradeTime}</span></DR>
-          <DR label="渠道金额"><span className="text-stone-900">¥{r.amount.toLocaleString()}</span></DR>
+          <DR label="类型"><span className={isRefund(r) ? "text-rose-600" : "text-stone-900"}>{isRefund(r) ? "退款（支出）" : "收款"}</span></DR>
+          <DR label="渠道金额"><span className="text-stone-900">{isRefund(r) ? "−" : ""}¥{r.amount.toLocaleString()}</span></DR>
           {r.matchedAmount !== undefined && (
-            <DR label="订单金额">
+            <DR label={isRefund(r) ? "退款金额" : "订单金额"}>
               <span className={r.matchStatus === "金额不符" ? "text-rose-600" : "text-stone-900"}>
                 ¥{r.matchedAmount.toLocaleString()}
               </span>
@@ -493,8 +504,8 @@ function ManualMatchModal({ record: r, orders: ORDERS_REF, fullOrders, claimed, 
               : "bg-rose-50 border-rose-200 text-rose-700"
           }`}>
             {previewOrder.amount === r.amount
-              ? `✓ 金额匹配：订单金额 ¥${previewOrder.amount.toLocaleString()}，匹配后状态将变为「已匹配」`
-              : `⚠ 金额不符：订单金额 ¥${previewOrder.amount.toLocaleString()}，差异 ${(r.amount - previewOrder.amount).toLocaleString()} 元，匹配后状态将变为「金额不符」`
+              ? `✓ 金额匹配：${isRefund(r) ? "退款金额" : "订单金额"} ¥${previewOrder.amount.toLocaleString()}，匹配后状态将变为「已匹配」`
+              : `⚠ 金额不符：${isRefund(r) ? "退款金额" : "订单金额"} ¥${previewOrder.amount.toLocaleString()}，差异 ${(r.amount - previewOrder.amount).toLocaleString()} 元，匹配后状态将变为「金额不符」`
             }
           </div>
         )}
