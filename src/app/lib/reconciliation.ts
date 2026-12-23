@@ -262,3 +262,36 @@ export function confirmRefundLine(order: DemoOrder, tradeNo: string, records: De
   if (records.some((record) => record.channelTradeNo === no)) return { error: "该凭证号已在对账管理中，请勿重复登记" };
   return { record: refundLine({ ...order, status: "已退款", refundedAt: now }, no, now, `refund-${order.id}-${no}`) };
 }
+
+export type StatementScope = { channel?: string; status?: string; kind?: string; from?: string; to?: string };
+
+/**
+ * 导出对账单: the lines shown, as CSV rows. A heading with the filter and totals (money in, money
+ * out, net, lines still to check), then one row per line: refunds as negative amounts, with the
+ * order each line is matched to, what the order says it should be, and the difference.
+ */
+export function statementCsvRows(records: DemoReconRecord[], orders: DemoOrder[], scope: StatementScope, exportedAt: string): Array<Array<string | number>> {
+  const byNo = new Map(orders.map((order) => [order.orderNo, order]));
+  const sum = (list: DemoReconRecord[]) => list.reduce((total, record) => total + record.amount, 0);
+  const incoming = records.filter((record) => !isRefund(record));
+  const outgoing = records.filter(isRefund);
+  const range = scope.from || scope.to ? `${scope.from || "最早"} 至 ${scope.to || "最近"}` : "全部日期";
+  return [
+    ["对账单", `导出时间 ${exportedAt}`],
+    ["筛选", `渠道 ${scope.channel || "全部"}`, `状态 ${scope.status || "全部"}`, `类型 ${scope.kind || "收款与退款"}`, range],
+    ["合计", `收款 ${incoming.length} 笔 ¥${sum(incoming).toFixed(2)}`, `退款 ${outgoing.length} 笔 ¥${sum(outgoing).toFixed(2)}`, `净额 ¥${(sum(incoming) - sum(outgoing)).toFixed(2)}`,
+      `待处理 ${records.filter((record) => record.matchStatus !== "已匹配").length} 笔`],
+    [],
+    ["类型", "渠道", "渠道流水号", "金额", "币种", "交易时间", "匹配状态", "匹配订单", "会员", "套餐", "订单应收/应退", "差额"],
+    ...records.map((record) => {
+      const order = record.matchedOrderNo ? byNo.get(record.matchedOrderNo) : undefined;
+      const sign = isRefund(record) ? -1 : 1;
+      return [
+        isRefund(record) ? "退款" : "收款", record.channel, record.channelTradeNo, (sign * record.amount).toFixed(2), record.currency, record.tradeTime, record.matchStatus,
+        record.matchedOrderNo ?? "", order?.userName ?? "", order?.packageName ?? "",
+        record.matchedAmount !== undefined ? (sign * record.matchedAmount).toFixed(2) : "",
+        record.matchedAmount !== undefined ? (sign * (record.amount - record.matchedAmount)).toFixed(2) : "",
+      ];
+    }),
+  ];
+}

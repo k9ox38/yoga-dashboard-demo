@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildDemoOrders, buildDemoReconRecords, demoOrders, demoReconRecords, type DemoOrder, type DemoReconRecord } from "../demoCommerce";
-import { RECON_CHANNEL, autoMatch, claimedOrders, confirmRefundLine, isRefund, orderReconOverall, refundRecon, wechatRefundNo, insertByTime, matchTo, matchWarnings, orderReconStatus, payConfirmNote, possibleDuplicates, reconLink, recordPayment, unmatchRecord, unreconciledOrders } from "../reconciliation";
+import { RECON_CHANNEL, autoMatch, claimedOrders, confirmRefundLine, isRefund, orderReconOverall, refundRecon, wechatRefundNo, insertByTime, matchTo, matchWarnings, orderReconStatus, payConfirmNote, possibleDuplicates, reconLink, recordPayment, statementCsvRows, unmatchRecord, unreconciledOrders } from "../reconciliation";
 
 const order = (orderNo: string, payChannel: DemoOrder["payChannel"], actualAmount: number, paidAt: string, status: DemoOrder["status"] = "已支付") =>
   ({ ...demoOrders[0], id: orderNo, orderNo, payChannel, actualAmount, paidAt, createdAt: paidAt, status }) as DemoOrder;
@@ -321,5 +321,30 @@ describe("refunds in 对账", () => {
     expect(confirmRefundLine(cash, "CASH-R-1", [payment("t", "现金", 1, "2026-12-01 10:00:00")], "2026-12-23 12:00:00")).toMatchObject({ record: { channel: "现金", channelTradeNo: "CASH-R-1" } });
     expect(confirmRefundLine(cash, "T-t", [payment("t", "现金", 1, "2026-12-01 10:00:00")], "2026-12-23 12:00:00")).toEqual({ error: "该凭证号已在对账管理中，请勿重复登记" });
     expect(confirmRefundLine(cash, "CASH-R-2", [refundOut("o", "现金", 680, "2026-12-20 10:00:00", { orderNo: "C-1" })], "2026-12-23 12:00:00")).toEqual({ error: "该订单已有退款流水" });
+  });
+});
+
+describe("导出对账单", () => {
+  it("heads the file with the filter and totals, and lists each line with its order and difference", () => {
+    const orders = [
+      { ...order("O-1", "微信支付", 680, "2026-12-09 10:15:00", "已退款"), userName: "吴桐", packageName: "5 节体验包", refundAmount: 680, refundedAt: "2026-12-09 16:42:00" } as DemoOrder,
+    ];
+    const records: DemoReconRecord[] = [
+      { ...payment("in", "微信支付", 660, "2026-12-09 10:15:55", { orderNo: "O-1", status: "金额不符" }), matchedAmount: 680 },
+      { ...payment("out", "微信支付", 680, "2026-12-09 16:42:18", { orderNo: "O-1" }), kind: "退款", matchedAmount: 680 },
+      payment("loose", "现金", 2200, "2026-12-22 14:00:00"),
+    ];
+    const rows = statementCsvRows(records, orders, { channel: "微信支付", from: "2026-12-01" }, "2026-12-23 18:00:00");
+    expect(rows.slice(0, 3)).toEqual([
+      ["对账单", "导出时间 2026-12-23 18:00:00"],
+      ["筛选", "渠道 微信支付", "状态 全部", "类型 收款与退款", "2026-12-01 至 最近"],
+      ["合计", "收款 2 笔 ¥2860.00", "退款 1 笔 ¥680.00", "净额 ¥2180.00", "待处理 2 笔"],
+    ]);
+    expect(rows[4][0]).toBe("类型");
+    expect(rows.slice(5)).toEqual([
+      ["收款", "微信支付", "T-in", "660.00", "CNY", "2026-12-09 10:15:55", "金额不符", "O-1", "吴桐", "5 节体验包", "680.00", "-20.00"],
+      ["退款", "微信支付", "T-out", "-680.00", "CNY", "2026-12-09 16:42:18", "已匹配", "O-1", "吴桐", "5 节体验包", "-680.00", "0.00"],
+      ["收款", "现金", "T-loose", "2200.00", "CNY", "2026-12-22 14:00:00", "未匹配", "", "", "", "", ""],
+    ]);
   });
 });

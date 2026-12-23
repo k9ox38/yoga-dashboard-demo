@@ -1,9 +1,10 @@
 import { useState, useMemo, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useStore } from "../store-context";
-import { RefreshCw, Upload, Zap, X, Eraser, Eye, Link2, Unlink, FileText } from "lucide-react";
+import { RefreshCw, Upload, Download, Zap, X, Eraser, Eye, Link2, Unlink, FileText } from "lucide-react";
+import { downloadCsv } from "../lib/csv";
 import { ordersRefFromDemo, type DemoOrder, type DemoReconRecord } from "../lib/demoCommerce";
-import { autoMatch as matchAutomatically, claimedOrders, isRefund, matchTo, matchWarnings, unmatchRecord, type ReconLink } from "../lib/reconciliation";
+import { autoMatch as matchAutomatically, claimedOrders, isRefund, matchTo, matchWarnings, statementCsvRows, unmatchRecord, type ReconLink } from "../lib/reconciliation";
 import { localDateTime } from "../lib/dates";
 import { DateRangePicker } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
@@ -140,6 +141,18 @@ export function Reconciliation() {
     setTimeout(() => setAutoMsg(""), 3500);
   };
 
+  /* Export: the lines the filter shows, as a CSV, logged like the other exports. */
+  const doExport = () => {
+    const scope = { channel: fChannel, status: fStatus, kind: fKind, from: dateFrom, to: dateTo };
+    const now = localDateTime();
+    const parts = [fChannel, fStatus, fKind, dateFrom || dateTo ? `${dateFrom || "最早"} 至 ${dateTo || "最近"}` : ""].filter(Boolean);
+    // The file is named after what it holds, e.g. 对账单-退款-2026-12-01至2026-12-23.csv.
+    downloadCsv(`对账单-${parts.length ? parts.join("-").replace(/ 至 /g, "至") : "全部"}.csv`, statementCsvRows(filtered, orders, scope, now));
+    recordAudit({ actionType: "导出", objectType: "对账", objectId: "对账单", description: `导出对账单（${parts.length ? parts.join("，") : "全部流水"}），共 ${filtered.length} 笔流水` });
+    setAutoMsg(`已导出 ${filtered.length} 笔流水`);
+    setTimeout(() => setAutoMsg(""), 3000);
+  };
+
   /* Import */
   const doImport = (channel: Channel, csv: string) => {
     const lines = csv.trim().split("\n").filter(l => l.trim());
@@ -198,6 +211,10 @@ export function Reconciliation() {
         <button onClick={autoMatch}
           className="h-9 px-3 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-sm text-emerald-700 flex items-center gap-1.5">
           <Zap className="w-3.5 h-3.5" /> 自动匹配
+        </button>
+        <button onClick={doExport} disabled={filtered.length === 0} title={filtered.length === 0 ? "当前筛选下没有流水" : "导出当前筛选的流水"}
+          className="h-9 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-700 flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-50">
+          <Download className="w-3.5 h-3.5" /> 导出
         </button>
         <button onClick={() => setModal({ kind: "import" })}
           className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm flex items-center gap-1.5">
