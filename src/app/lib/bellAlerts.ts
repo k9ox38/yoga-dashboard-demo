@@ -1,6 +1,6 @@
 import type { ClassSession, ClassTemplate, Member, PackageProduct, Reservation } from "../components/data";
 import type { DemoOrder, DemoReconRecord } from "./demoCommerce";
-import { seatsLeft } from "./liveClasses";
+import { endedWithWaiting, seatsLeft } from "./liveClasses";
 import { awaitingFirstClass, expiringPassMembers, lowFillClasses, lowFillRule, pendingRecon, upcomingSessions } from "./reportMetrics";
 
 /*
@@ -34,7 +34,7 @@ export type BellSource = {
 const money = (value: number) => `¥${value.toLocaleString()}`;
 const when = (date: string, time: string) => `${date.slice(5)} ${time}`;
 
-/** Most urgent first: money waiting on staff, then this week's classes, then members to follow up. `now` is "YYYY-MM-DD HH:MM". */
+/** Most urgent first: money waiting on staff, then classes that ended unsigned, then this week's classes, then members to follow up. `now` is "YYYY-MM-DD HH:MM". */
 export function bellAlerts(source: BellSource, now: string): BellAlert[] {
   const today = now.slice(0, 10);
   const alerts: BellAlert[] = [];
@@ -44,6 +44,11 @@ export function bellAlerts(source: BellSource, now: string): BellAlert[] {
   }
   for (const order of source.orders.filter((item) => item.status === "退款中")) {
     alerts.push({ id: `refund:${order.id}`, title: `退款待处理：${order.userName} · ${order.packageName}`, detail: `申请退款 ${money(order.refundAmount ?? order.actualAmount)}`, to: "/orders", state: { orderId: order.id } });
+  }
+
+  // Classes over with members still 待签到: 出勤 and 消课 count only real 签到, so staff should sign them in (or mark 缺席).
+  for (const { session, className, waiting } of endedWithWaiting(now, source)) {
+    alerts.push({ id: `checkin:${session.id}-${waiting}`, title: `「${className}」已下课 · ${waiting} 人待签到`, detail: `${when(session.date, session.start)}–${session.end} · ${session.instructor} · 签到后计入出勤`, to: "/reservations", state: { sessionId: session.id } });
   }
 
   const upcoming = upcomingSessions(source.sessions, source.templates, today);

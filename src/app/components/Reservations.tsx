@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { CalendarDays, Users, UserRound, Clock3, Plus, Search, ChevronLeft, ChevronRight, Info, CheckCircle2, X } from "lucide-react";
 import type { Reservation } from "./data";
 import { useStore } from "../store-context";
@@ -34,6 +35,16 @@ export function Reservations() {
   const [cancelId, setCancelId] = useState<string | null>(null);
   const [audit, setAudit] = useState<Record<string, string>>({});
   const [cardMemberId, setCardMemberId] = useState<string | null>(null);
+  // Opened from the bell's 已下课 reminder: only that class's bookings, until 查看全部预约.
+  const [focusSession, setFocusSession] = useState<string | null>(null);
+  const location = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    const target = (location.state as { sessionId?: string } | null)?.sessionId;
+    if (!target) return;
+    setFocusSession(target); setFilters(initialFilters); setDraft(initialFilters); setTab("全部预约"); setPage(1);
+    navigate(".", { replace: true, state: null });
+  }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
   /** A booking just made or cancelled, marked in the list: a new one sits with its class rather than on top. */
   const [markedId, setMarkedId] = useState<string | null>(null);
   const enrich = (record: Reservation) => {
@@ -57,6 +68,7 @@ export function Reservations() {
     { label: "待签到", value: todayRows.filter((item) => item.status === "已确认").length, icon: Clock3 },
   ];
   const filtered = rows.filter((item) =>
+    (!focusSession || item.sessionId === focusSession) &&
     (tab === "全部预约" || item.type === tab) &&
     (!filters.start || item.date >= filters.start) && (!filters.end || item.date <= filters.end) &&
     (filters.type === "全部" || item.type === filters.type) &&
@@ -148,10 +160,22 @@ export function Reservations() {
           <label className="flex items-center gap-4"><span className="shrink-0 text-sm">老师</span><SelectMenu className={`${inputClass} flex-1`} value={draft.teacher} onValueChange={(value) => setDraft({ ...draft, teacher: value })}><option>全部</option>{instructors.map((item) => <option key={item.id}>{item.name}</option>)}</SelectMenu></label>
           <label className="flex items-center gap-4"><span className="shrink-0 text-sm">预约状态</span><SelectMenu className={`${inputClass} flex-1`} value={draft.status} onValueChange={(value) => setDraft({ ...draft, status: value })}><option>全部</option>{Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</SelectMenu></label>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-4"><label className="flex w-full items-center gap-4 md:w-[52%]"><span className="shrink-0 text-sm">关键词</span><div className="relative min-w-0 flex-1"><Search className="absolute left-3 top-3.5 size-4 text-slate-400" /><input className={`${inputClass} w-full pl-10`} placeholder="学员姓名 / 手机号" value={draft.keyword} onChange={(event) => setDraft({ ...draft, keyword: event.target.value })} /></div></label><div className="flex gap-3"><button type="submit" className={`${primaryClass} min-w-24`}>查询</button><button type="button" className={`${inputClass} min-w-24 hover:bg-slate-50`} onClick={() => { setDraft(initialFilters); setFilters(initialFilters); setPage(1); }}>重置</button></div></div>
+        <div className="flex flex-wrap items-center justify-between gap-4"><label className="flex w-full items-center gap-4 md:w-[52%]"><span className="shrink-0 text-sm">关键词</span><div className="relative min-w-0 flex-1"><Search className="absolute left-3 top-3.5 size-4 text-slate-400" /><input className={`${inputClass} w-full pl-10`} placeholder="学员姓名 / 手机号" value={draft.keyword} onChange={(event) => setDraft({ ...draft, keyword: event.target.value })} /></div></label><div className="flex gap-3"><button type="submit" className={`${primaryClass} min-w-24`}>查询</button><button type="button" className={`${inputClass} min-w-24 hover:bg-slate-50`} onClick={() => { setDraft(initialFilters); setFilters(initialFilters); setFocusSession(null); setPage(1); }}>重置</button></div></div>
       </form>
 
       {notice && <div role="status" className="flex items-center gap-2 rounded-lg border border-teal-100 bg-teal-50 px-4 py-3 text-sm text-teal-800"><CheckCircle2 className="size-4 shrink-0" />{notice}</div>}
+
+      {focusSession && (() => {
+        const session = sessions.find((item) => item.id === focusSession);
+        const name = templates.find((item) => item.id === session?.classId)?.name ?? "课程";
+        const waiting = reservations.filter((item) => item.sessionId === focusSession && item.status === "已确认").length;
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+            <span>「{name}」{session ? `${session.date.slice(5)} ${session.start}–${session.end} · ${session.instructor}` : ""} · {waiting ? `待签到 ${waiting} 人，签到后计入出勤` : "已全部签到或标记缺席"}</span>
+            <button type="button" onClick={() => { setFocusSession(null); setPage(1); }} className="text-xs text-emerald-700 hover:underline">查看全部预约</button>
+          </div>
+        );
+      })()}
 
       <section className="overflow-hidden rounded-xl bg-white">
         <div role="tablist" aria-label="预约类型" className="flex gap-6 border-b border-slate-100 px-6">

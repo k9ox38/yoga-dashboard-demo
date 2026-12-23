@@ -27,6 +27,18 @@ describe("the top bar's 消息提醒", () => {
     expect(alerts[2].detail).toMatch(/低于 \d+%（未来 7 天平均 \d+% 的 3\/4，最高 60%）$/);
   });
 
+  it("reminds staff to sign members in once a class is over, and points 预约管理 at that class", () => {
+    const noon = `${today} 12:00`;
+    const checkin = bellAlerts(source, noon).filter((alert) => alert.id.startsWith("checkin"));
+    expect(checkin).toEqual([
+      expect.objectContaining({ title: "「晨间流动」已下课 · 4 人待签到", to: "/reservations", state: { sessionId: "s1" } }),
+      expect.objectContaining({ title: "「舒缓基础」已下课 · 2 人待签到", to: "/reservations", state: { sessionId: "s2" } }),
+    ]);
+    expect(checkin[0].detail).toMatch(/07:00–08:00 · 吴安雅 · 签到后计入出勤$/);
+    expect(kinds(bellAlerts(source, noon)).slice(0, 4)).toEqual(["pay", "refund", "checkin", "checkin"]);
+    expect(kinds(bellAlerts(source, morning))).not.toContain("checkin");
+  });
+
   it("counts the same members and records as 数据报表's 需要关注", () => {
     const alerts = bellAlerts(source, morning);
     const expiring = expiringPassMembers(source.members, today);

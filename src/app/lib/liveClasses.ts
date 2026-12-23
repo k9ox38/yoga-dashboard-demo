@@ -185,3 +185,21 @@ export function bookingsAhead(reservations: Array<Pick<Reservation, "date" | "st
     };
   });
 }
+
+export type EndedWaiting = { session: ClassSession; className: string; waiting: number };
+
+/**
+ * Classes that have ended with members still 待签到 (已确认): staff should sign them in, or mark
+ * them 缺席, so 出勤 and 消课 are right. Earliest class first.
+ */
+export function endedWithWaiting(now: string, { sessions, templates, reservations }: ClassesSource): EndedWaiting[] {
+  return sessions
+    .filter((session) => `${session.date} ${session.end}` <= now.slice(0, 16))
+    .map((session) => ({
+      session,
+      className: templates.find((item) => item.id === session.classId)?.name ?? "课程",
+      waiting: reservations.filter((item) => item.sessionId === session.id && item.status === "已确认").length,
+    }))
+    .filter((item) => item.waiting > 0)
+    .sort((a, b) => `${a.session.date} ${a.session.start}`.localeCompare(`${b.session.date} ${b.session.start}`));
+}
