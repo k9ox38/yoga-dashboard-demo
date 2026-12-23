@@ -4,7 +4,7 @@ import { bellAlerts, type BellSource } from "../bellAlerts";
 import { localDate } from "../dates";
 import { demoOrders, demoReconRecords } from "../demoCommerce";
 import { withOrderCards } from "../memberCards";
-import { awaitingFirstClass, expiringPassMembers, pendingRecon } from "../reportMetrics";
+import { awaitingFirstClass, expiringPassMembers, lowFillClasses, lowFillRule, pendingRecon, upcomingSessions } from "../reportMetrics";
 
 const today = localDate();
 const source: BellSource = {
@@ -21,6 +21,10 @@ describe("the top bar's 消息提醒", () => {
     expect(alerts[0]).toMatchObject({ title: "订单待支付：孙菲 · 季卡", to: "/orders", state: { orderId: "o03" } });
     expect(alerts[1]).toMatchObject({ title: "退款待处理：苏晴 · 5 节体验包", to: "/orders", state: { orderId: "o04" } });
     expect(alerts[2]).toMatchObject({ title: "「产前产后」预约偏低", to: "/schedule" });
+    // Worded as 课程与排课 words it: the next 7 days' average, 3/4 of it, at most 60%.
+    const low = lowFillClasses(upcomingSessions(classSessions, classTemplates, today), morning);
+    expect(alerts[2].detail).toContain(`，预约率${lowFillRule(low)}`);
+    expect(alerts[2].detail).toMatch(/低于 \d+%（未来 7 天平均 \d+% 的 3\/4，最高 60%）$/);
   });
 
   it("counts the same members and records as 数据报表's 需要关注", () => {

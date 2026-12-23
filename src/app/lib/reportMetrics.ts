@@ -125,7 +125,7 @@ export function holdsGroupCard(member: Member, packages: PackageProduct[], today
 /** Holds private sessions that are free to book. */
 export const holdsPrivateCard = (member: Member): boolean => member.privateRemaining > 0;
 
-/** Members with a still-valid card or pack, 小班课 or 私教 (the dashboard's 活跃会员 and the reports' 持有效卡包). */
+/** Members with a still-valid card or pack, 小班课 or 私教 (the dashboard's 持卡会员 and the reports' 持有效卡包). */
 export function membersWithValidCards(members: Member[], packages: PackageProduct[], today: string = localDate()): Member[] {
   return members.filter((member) => holdsGroupCard(member, packages, today) || holdsPrivateCard(member));
 }
@@ -424,6 +424,14 @@ export function upcomingGroupLoad(rows: UpcomingSession[]) {
 export const LOW_FILL_CEILING = 60;
 /** 偏低 means booked under this share of the next 7 days' booking rate. */
 export const LOW_FILL_SHARE = 0.75;
+
+/**
+ * The 偏低 line in words, for the bell and 课程与排课 alike: "低于 18%（未来 7 天平均 24% 的 3/4，最高 60%）".
+ * The threshold is 3/4 of the next 7 days' average, but never above LOW_FILL_CEILING.
+ */
+export function lowFillRule(low: { average: number; threshold: number }): string {
+  return `低于 ${Math.round(low.threshold)}%（未来 7 天平均 ${Math.round(low.average)}% 的 3/4，最高 ${LOW_FILL_CEILING}%）`;
+}
 
 /**
  * The upcoming classes to mark 偏低: public group classes that haven't started or filled, booked under

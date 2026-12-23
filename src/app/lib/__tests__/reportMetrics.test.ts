@@ -20,7 +20,7 @@ import {
   prepaidBalance,
   recentWeekLabels,
   recentlyActiveMembers,
-  lowFillClasses, upcomingSessions,
+  lowFillClasses, lowFillRule, upcomingSessions,
 } from "../reportMetrics";
 
 describe("report periods", () => {
@@ -227,6 +227,9 @@ describe("偏低: upcoming classes well below the week's booking rate", () => {
   it("never flags a class at 60% or more, a started, full, hidden or private class", () => {
     const busy = withBooked({ s1: 20, s2: 15, s3: 18, s4: 16, s6: 8, s7: 22, s8: 18 });
     expect(lowFillClasses(busy, at("06:00")).ids.has("s6")).toBe(false); // 67%, under 3/4 of ~97% but not under 60%
+    // In words: the threshold, the average it comes from, and the cap.
+    expect(lowFillRule({ average: 24.1, threshold: 18.1 })).toBe("低于 18%（未来 7 天平均 24% 的 3/4，最高 60%）");
+    expect(lowFillRule(lowFillClasses(busy, at("06:00")))).toMatch(/^低于 60%（未来 7 天平均 \d+% 的 3\/4，最高 60%）$/);
     const quiet = withBooked({ s1: 0 });
     expect(lowFillClasses(quiet, at("06:00")).ids.has("s1")).toBe(true);
     expect(lowFillClasses(quiet, at("07:00")).ids.has("s1")).toBe(false); // started

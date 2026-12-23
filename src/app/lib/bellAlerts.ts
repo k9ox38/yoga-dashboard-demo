@@ -1,7 +1,7 @@
 import type { ClassSession, ClassTemplate, Member, PackageProduct, Reservation } from "../components/data";
 import type { DemoOrder, DemoReconRecord } from "./demoCommerce";
 import { seatsLeft } from "./liveClasses";
-import { awaitingFirstClass, expiringPassMembers, lowFillClasses, pendingRecon, upcomingSessions } from "./reportMetrics";
+import { awaitingFirstClass, expiringPassMembers, lowFillClasses, lowFillRule, pendingRecon, upcomingSessions } from "./reportMetrics";
 
 /*
  * The top bar's 消息提醒: what needs someone to act, worked out from the demo's live data each time
@@ -55,7 +55,7 @@ export function bellAlerts(source: BellSource, now: string): BellAlert[] {
   }
   const low = lowFillClasses(upcoming, now);
   for (const row of upcoming.filter((item) => low.ids.has(item.id))) {
-    alerts.push({ id: `low:${row.id}`, title: `「${row.className}」预约偏低`, detail: `${when(row.date, row.start)} · ${row.booked}/${row.capacity}，低于本周平均预约率的 3/4`, to: "/schedule" });
+    alerts.push({ id: `low:${row.id}`, title: `「${row.className}」预约偏低`, detail: `${when(row.date, row.start)} · ${row.booked}/${row.capacity}，预约率${lowFillRule(low)}`, to: "/schedule" });
   }
 
   const expiring = expiringPassMembers(source.members, today);

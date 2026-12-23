@@ -77,7 +77,7 @@ export function Dashboard() {
         <StatCard label="今日预约" value={String(todayReservations.length)} icon={CalendarCheck} accent="bg-emerald-500" period={`今日 ${todays.length} 节课`} />
         <div className="bg-white rounded-xl border border-stone-200 p-5">
           <div className="flex items-center justify-between">
-            <span className="text-sm text-stone-500">活跃会员</span>
+            <span className="text-sm text-stone-500">持卡会员</span>
             <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-teal-500">
               <Users className="w-4 h-4 text-white" />
             </div>

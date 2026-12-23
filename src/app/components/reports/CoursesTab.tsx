@@ -2,7 +2,7 @@ import { AlertTriangle, CalendarClock, EyeOff, Sparkles } from "lucide-react";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { Reservation } from "../data";
 import { addDays, localDateTime } from "../../lib/dates";
-import { lowFillClasses, upcomingGroupLoad, type UpcomingSession } from "../../lib/reportMetrics";
+import { lowFillClasses, lowFillRule, upcomingGroupLoad, type UpcomingSession } from "../../lib/reportMetrics";
 import type { ClassStatus } from "../../lib/liveClasses";
 import {
   cancelRate, noShowRate, scheduleSuggestions, weekTotals, type CourseRow, type CourseType, type PeriodFigures, type SlotRow, type Suggestion,
@@ -155,7 +155,7 @@ function UpcomingSchedule({ rows, todayStatus, today, onSchedule }: { rows: Upco
           </div>
         );
       })}
-      {rows.some((row) => row.format === "团课") && <div className="border-t border-stone-100 px-5 py-3 text-xs text-stone-500">偏低：尚未开课、预约率低于未来 7 天平均 {Math.round(low.average)}% 的 3/4（即低于 {Math.round(low.threshold)}%）</div>}
+      {rows.some((row) => row.format === "团课") && <div className="border-t border-stone-100 px-5 py-3 text-xs text-stone-500">偏低：尚未开课、预约率{lowFillRule(low)}</div>}
     </section>
   );
 }
