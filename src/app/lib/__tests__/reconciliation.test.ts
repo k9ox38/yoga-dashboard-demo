@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildDemoOrders, buildDemoReconRecords, demoOrders, demoReconRecords, type DemoOrder, type DemoReconRecord } from "../demoCommerce";
-import { RECON_CHANNEL, autoMatch, claimedOrders, matchWarnings, orderReconStatus } from "../reconciliation";
+import { RECON_CHANNEL, autoMatch, claimedOrders, matchWarnings, orderReconStatus, unmatchRecord } from "../reconciliation";
 
 const order = (orderNo: string, payChannel: DemoOrder["payChannel"], actualAmount: number, paidAt: string, status: DemoOrder["status"] = "已支付") =>
   ({ ...demoOrders[0], id: orderNo, orderNo, payChannel, actualAmount, paidAt, createdAt: paidAt, status }) as DemoOrder;
@@ -134,5 +134,35 @@ describe("an order's 对账 status in 订单管理", () => {
     expect(orderReconStatus(failed, demoReconRecords).status).toBe("无需对账");
     // A payment left 未匹配 doesn't count for any order.
     expect(orderReconStatus(find("o08"), demoReconRecords.map((record) => ({ ...record, matchStatus: "未匹配" as const })))).toEqual({ status: "未对账" });
+  });
+});
+
+describe("取消匹配", () => {
+  const orders = [order("WX-1", "微信支付", 680, "2026-12-19 10:35:00"), order("WX-2", "微信支付", 680, "2026-12-19 11:40:00")];
+
+  it("puts the payment back to 未匹配 and frees its order", () => {
+    const matched = payment("m", "微信支付", 680, "2026-12-19 10:36:00", { orderNo: "WX-1" });
+    const undone = unmatchRecord({ ...matched, matchedAmount: 680 });
+    expect(undone).toMatchObject({ matchStatus: "未匹配", matchedOrderNo: undefined, matchedAmount: undefined, rejectedOrderNos: ["WX-1"] });
+    expect(claimedOrders([undone]).size).toBe(0);
+    expect(orderReconStatus(orders[0], [undone])).toEqual({ status: "未对账" });
+    expect(unmatchRecord(undone)).toBe(undone); // nothing to undo
+  });
+
+  it("works for 金额不符 too", () => {
+    const short = payment("s", "银行", 1750, "2026-12-16 16:10:00", { orderNo: "B-1", status: "金额不符" });
+    expect(unmatchRecord(short)).toMatchObject({ matchStatus: "未匹配", rejectedOrderNos: ["B-1"] });
+  });
+
+  it("keeps 自动匹配 from putting the same pair back, but lets it pick another order", () => {
+    const undone = unmatchRecord(payment("m", "微信支付", 680, "2026-12-19 10:36:00", { orderNo: "WX-1" }));
+    expect(autoMatch([undone], orders).records[0].matchedOrderNo).toBe("WX-2");
+    expect(autoMatch([undone], orders.slice(0, 1))).toMatchObject({ matched: 0 });
+  });
+
+  it("warns when matching the same pair again by hand", () => {
+    const undone = unmatchRecord(payment("m", "微信支付", 680, "2026-12-19 10:36:00", { orderNo: "WX-1" }));
+    expect(matchWarnings(undone, orders[0])).toEqual(["这笔流水曾与该订单取消匹配"]);
+    expect(matchWarnings(undone, orders[1])).toEqual([]);
   });
 });

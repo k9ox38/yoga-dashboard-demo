@@ -42,6 +42,8 @@ export type DemoReconRecord = {
   matchedOrderNo?: string;
   matchedAmount?: number;
   rawData: string;
+  /** Orders this payment was matched to and then un-matched from (取消匹配): 自动匹配 won't pair them again. */
+  rejectedOrderNos?: string[];
 };
 
 type OrderSpec = {

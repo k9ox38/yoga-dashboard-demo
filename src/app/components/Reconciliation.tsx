@@ -1,8 +1,8 @@
 import { useState, useMemo } from "react";
 import { useStore } from "../store-context";
-import { RefreshCw, Upload, Zap, X, Eraser, Eye, Link2, FileText } from "lucide-react";
+import { RefreshCw, Upload, Zap, X, Eraser, Eye, Link2, Unlink, FileText } from "lucide-react";
 import { ordersRefFromDemo, type DemoOrder, type DemoReconRecord } from "../lib/demoCommerce";
-import { autoMatch as matchAutomatically, claimedOrders, matchWarnings } from "../lib/reconciliation";
+import { autoMatch as matchAutomatically, claimedOrders, matchWarnings, unmatchRecord } from "../lib/reconciliation";
 import { localDateTime } from "../lib/dates";
 import { DateRangePicker } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
@@ -19,7 +19,8 @@ type ModalState =
   | { kind: "none" }
   | { kind: "import" }
   | { kind: "detail";        record: ReconRecord }
-  | { kind: "manual_match";  record: ReconRecord };
+  | { kind: "manual_match";  record: ReconRecord }
+  | { kind: "unmatch";       record: ReconRecord };
 
 /* ─── Style maps ─────────────────────────────────── */
 
@@ -51,7 +52,10 @@ const channelBadge: Record<Channel, string> = {
 /* ─── Main component ─────────────────────────────── */
 
 export function Reconciliation() {
-  const { orders, reconRecords: records, updateReconRecords, resetReconRecords } = useStore();
+  const { orders, reconRecords: records, updateReconRecords, resetReconRecords, recordAudit } = useStore();
+  // How a payment and an order read in 审计日志.
+  const paymentLabel = (r: ReconRecord) => `${r.channelTradeNo}（${r.channel} ¥${r.amount.toLocaleString()}）`;
+  const orderLabel = (orderNo: string) => { const o = orders.find((item) => item.orderNo === orderNo); return o ? `${orderNo}（${o.userName} · ${o.packageName}）` : orderNo; };
   // Orders that can be matched, from the same ledger as 订单管理.
   const ORDERS_REF = useMemo(() => ordersRefFromDemo(orders), [orders]);
   const setRecords = updateReconRecords;
@@ -82,6 +86,9 @@ export function Reconciliation() {
   const autoMatch = () => {
     const { records: next, matched: count } = matchAutomatically(records, orders);
     setRecords(() => next);
+    const pairs = next.filter((r, i) => r !== records[i]);
+    if (pairs.length) recordAudit({ actionType: "更新", objectType: "对账", objectId: pairs.length === 1 ? pairs[0].channelTradeNo : "自动匹配",
+      description: `自动匹配 ${pairs.length} 条流水：${pairs.map((r) => `${r.channelTradeNo} → ${orderLabel(r.matchedOrderNo!)}`).join("；")}` });
     setAutoMsg(count > 0 ? `自动匹配完成，共匹配 ${count} 条记录（金额、渠道、日期均一致）` : "未找到金额、渠道、日期均一致的订单，请手动匹配");
     setTimeout(() => setAutoMsg(""), 3500);
   };
@@ -98,7 +105,22 @@ export function Reconciliation() {
       ? { ...r, matchStatus: status, matchedOrderNo: order?.no, matchedAmount: order?.amount }
       : r
     ));
+    if (order) recordAudit({ actionType: "更新", objectType: "对账", objectId: record.channelTradeNo,
+      description: `手动匹配流水 ${paymentLabel(record)} → 订单 ${orderLabel(order.no)}，状态「${status}」`,
+      before: { 匹配状态: record.matchStatus, 匹配订单: record.matchedOrderNo ?? "—" }, after: { 匹配状态: status, 匹配订单: order.no } });
     setModal({ kind: "none" });
+  };
+
+  /* Undo a match: the payment goes back to 未匹配 and the order is free again. */
+  const doUnmatch = (record: ReconRecord, reason: string) => {
+    if (record.matchStatus === "未匹配" || !record.matchedOrderNo) return;
+    setRecords(prev => prev.map(r => r.id === record.id ? unmatchRecord(r) : r));
+    recordAudit({ actionType: "更新", objectType: "对账", objectId: record.channelTradeNo,
+      description: `取消匹配：流水 ${paymentLabel(record)} 与订单 ${orderLabel(record.matchedOrderNo)}，原因：${reason}`,
+      before: { 匹配状态: record.matchStatus, 匹配订单: record.matchedOrderNo }, after: { 匹配状态: "未匹配", 匹配订单: "—" } });
+    setModal({ kind: "none" });
+    setAutoMsg(`已取消匹配，流水 ${record.channelTradeNo} 回到「未匹配」`);
+    setTimeout(() => setAutoMsg(""), 3500);
   };
 
   /* Import */
@@ -119,6 +141,7 @@ export function Reconciliation() {
       };
     });
     setRecords(prev => [...imported, ...prev]);
+    if (imported.length) recordAudit({ actionType: "创建", objectType: "对账", objectId: `导入-${channel}`, description: `导入${channel}对账单 ${imported.length} 条流水` });
     setModal({ kind: "none" });
   };
 
@@ -233,7 +256,8 @@ export function Reconciliation() {
 
       {/* Modals */}
       {modal.kind === "import"       && <ImportModal onClose={() => setModal({ kind: "none" })} onSubmit={doImport} />}
-      {modal.kind === "detail"       && <DetailModal record={modal.record} onClose={() => setModal({ kind: "none" })} onMatchClick={() => setModal({ kind: "manual_match", record: modal.record })} />}
+      {modal.kind === "detail"       && <DetailModal record={modal.record} onClose={() => setModal({ kind: "none" })} onMatchClick={() => setModal({ kind: "manual_match", record: modal.record })} onUnmatchClick={() => setModal({ kind: "unmatch", record: modal.record })} />}
+      {modal.kind === "unmatch"      && <UnmatchModal record={modal.record} order={orders.find((o) => o.orderNo === modal.record.matchedOrderNo)} onClose={() => setModal({ kind: "detail", record: modal.record })} onSubmit={(reason) => doUnmatch(modal.record, reason)} />}
       {modal.kind === "manual_match" && <ManualMatchModal record={modal.record} orders={ORDERS_REF} fullOrders={orders} claimed={claimedOrders(records, modal.record.id)} onClose={() => setModal({ kind: "none" })} onSubmit={(no) => doManualMatch(modal.record, no)} />}
     </div>
   );
@@ -289,8 +313,8 @@ function ImportModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (ch
 
 /* ─── Detail modal ───────────────────────────────── */
 
-function DetailModal({ record: r, onClose, onMatchClick }: {
-  record: ReconRecord; onClose: () => void; onMatchClick: () => void;
+function DetailModal({ record: r, onClose, onMatchClick, onUnmatchClick }: {
+  record: ReconRecord; onClose: () => void; onMatchClick: () => void; onUnmatchClick: () => void;
 }) {
   const diff = r.matchStatus === "金额不符" && r.matchedAmount
     ? r.amount - r.matchedAmount
@@ -339,15 +363,56 @@ function DetailModal({ record: r, onClose, onMatchClick }: {
         </div>
       </div>
 
-      <div className="px-6 py-4 border-t border-stone-200 bg-stone-50 rounded-b-2xl flex items-center justify-between">
-        <div>
+      <div className="px-6 py-4 border-t border-stone-200 bg-stone-50 rounded-b-2xl flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {r.matchStatus !== "已匹配" && (
             <button onClick={onMatchClick} className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm flex items-center gap-1.5">
-              <Link2 className="w-3.5 h-3.5" /> 手动匹配
+              <Link2 className="w-3.5 h-3.5" /> {r.matchStatus === "金额不符" ? "重新匹配" : "手动匹配"}
+            </button>
+          )}
+          {r.matchStatus !== "未匹配" && r.matchedOrderNo && (
+            <button onClick={onUnmatchClick} className="h-9 px-4 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 text-sm flex items-center gap-1.5">
+              <Unlink className="w-3.5 h-3.5" /> 取消匹配
             </button>
           )}
         </div>
         <button onClick={onClose} className="h-9 px-4 rounded-lg border border-stone-200 hover:bg-white text-sm">关闭</button>
+      </div>
+    </Modal>
+  );
+}
+
+/* ─── Unmatch modal ──────────────────────────────── */
+
+function UnmatchModal({ record: r, order, onClose, onSubmit }: {
+  record: ReconRecord; order?: DemoOrder; onClose: () => void; onSubmit: (reason: string) => void;
+}) {
+  const [reason, setReason] = useState("");
+  const [err, setErr] = useState("");
+  const paid = order ? ["已支付", "退款中", "已退款"].includes(order.status) : false;
+  const handle = () => {
+    if (!reason.trim()) { setErr("请填写取消原因，将记入审计日志"); return; }
+    onSubmit(reason.trim());
+  };
+  return (
+    <Modal title="取消匹配" subtitle={r.channelTradeNo} onClose={onClose}>
+      <div className="p-6 space-y-4">
+        <div className="rounded-lg border border-stone-200 divide-y divide-stone-100 text-sm">
+          <div className="flex items-center justify-between gap-3 px-4 py-3"><span className="shrink-0 whitespace-nowrap text-xs text-stone-500">渠道流水</span><span className="text-right text-stone-800">{r.channel} · ¥{r.amount.toLocaleString()} · <span className="font-mono text-xs">{r.tradeTime.slice(0, 16)}</span></span></div>
+          <div className="flex items-center justify-between gap-3 px-4 py-3"><span className="shrink-0 whitespace-nowrap text-xs text-stone-500">当前匹配订单</span><span className="text-right text-stone-800"><span className="font-mono text-xs">{r.matchedOrderNo}</span>{order && <span className="block text-xs text-stone-500">{order.userName} · {order.packageName} · ¥{order.actualAmount.toLocaleString()} · {order.status}</span>}</span></div>
+        </div>
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800">
+          <div>取消后，这笔流水回到「未匹配」，订单 {r.matchedOrderNo} {paid ? "变为「未对账」" : "不再有对应流水"}，可重新匹配其他流水。</div>
+          <div>自动匹配不会再把这笔流水配给该订单；如需恢复，可手动匹配。</div>
+        </div>
+        <MF label="取消原因" error={err}>
+          <input value={reason} onChange={(e) => { setReason(e.target.value); setErr(""); }} placeholder="例如：匹配错误，该流水属于其他会员"
+            className="mt-1 h-9 w-full rounded-lg border border-stone-200 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500" />
+        </MF>
+      </div>
+      <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-stone-200 bg-stone-50 rounded-b-2xl shrink-0">
+        <button onClick={onClose} className="h-9 px-4 rounded-lg border border-stone-200 hover:bg-white text-sm">返回</button>
+        <button onClick={handle} className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm">确认取消匹配</button>
       </div>
     </Modal>
   );

@@ -35,9 +35,20 @@ export function orderReconStatus(order: Pick<DemoOrder, "orderNo" | "status" | "
   return { status: PAID.includes(order.status) ? "未对账" : "无需对账" };
 }
 
+/**
+ * 取消匹配: the payment goes back to 未匹配 and its order is free again. The order is remembered, so
+ * 自动匹配 won't put the same pair back; staff can still match them by hand.
+ */
+export function unmatchRecord(record: DemoReconRecord): DemoReconRecord {
+  if (record.matchStatus === "未匹配" || !record.matchedOrderNo) return record;
+  const rejectedOrderNos = [...new Set([...(record.rejectedOrderNos ?? []), record.matchedOrderNo])];
+  return { ...record, matchStatus: "未匹配", matchedOrderNo: undefined, matchedAmount: undefined, rejectedOrderNos };
+}
+
 /** What should make staff look twice before matching a payment to an order by hand. */
 export function matchWarnings(record: DemoReconRecord, order: DemoOrder): string[] {
   const warnings: string[] = [];
+  if (record.rejectedOrderNos?.includes(order.orderNo)) warnings.push("这笔流水曾与该订单取消匹配");
   if (RECON_CHANNEL[order.payChannel] !== record.channel) warnings.push(`渠道不同：流水为${record.channel}，订单为${order.payChannel}`);
   if (paidDay(order) !== record.tradeTime.slice(0, 10)) warnings.push(`日期不同：流水 ${record.tradeTime.slice(0, 10)}，订单 ${paidDay(order)}`);
   if (!PAID.includes(order.status)) warnings.push(`订单状态为「${order.status}」，尚未确认收款`);
@@ -54,7 +65,7 @@ export function autoMatch(records: DemoReconRecord[], orders: DemoOrder[]): { re
   let matched = 0;
   const next = records.map((record) => {
     if (record.matchStatus !== "未匹配") return record;
-    const candidates = orders.filter((order) => PAID.includes(order.status) && !claimed.has(order.orderNo)
+    const candidates = orders.filter((order) => PAID.includes(order.status) && !claimed.has(order.orderNo) && !record.rejectedOrderNos?.includes(order.orderNo)
       && order.actualAmount === record.amount
       && RECON_CHANNEL[order.payChannel] === record.channel
       && paidDay(order) === record.tradeTime.slice(0, 10));
