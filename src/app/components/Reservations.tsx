@@ -185,7 +185,7 @@ export function Reservations() {
         </div>)}
       </div>
 
-      <form className="space-y-5 rounded-xl bg-white p-5 xl:p-6" onSubmit={(event) => { event.preventDefault(); setFilters({ ...draft }); setPage(1); }}>
+      <form className="space-y-5 rounded-xl bg-white p-5 xl:p-6" onSubmit={(event) => { event.preventDefault(); setFilters({ ...draft }); setFocusSession(null); setPage(1); }}>
         <div className="grid grid-cols-1 items-center gap-5 md:grid-cols-2 2xl:grid-cols-[1.65fr_1fr_1fr_1.1fr]">
           <div className="flex items-center gap-4"><span className="shrink-0 text-sm font-medium">日期</span><DateRangePicker ariaLabel="预约日期范围" presets={["今天", "昨天", "本周", "下周", "本月"]} from={draft.start} to={draft.end} onChange={(start, end) => setDraft({ ...draft, start, end })} className="h-11 min-w-0 flex-1 border-slate-200" /></div>
           <label className="flex items-center gap-4"><span className="shrink-0 text-sm">课程类型</span><SelectMenu className={`${inputClass} flex-1`} value={draft.type} onValueChange={(value) => setDraft({ ...draft, type: value })}>{["全部", "小班课", "私教课"].map((type) => <option key={type}>{type}</option>)}</SelectMenu></label>
