@@ -186,7 +186,12 @@ export function Dashboard() {
                     <div className="h-1.5 bg-stone-100 rounded-full overflow-hidden">
                       <div className={`h-full ${pct >= 100 ? "bg-rose-500" : pct >= 80 ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${Math.min(pct, 100)}%` }} />
                     </div>
-                    {progress && <div className={`mt-1 text-[11px] ${progress.pending ? "font-medium text-amber-700" : "text-emerald-700"}`}>{progress.text}</div>}
+                    {progress && (
+                      <button type="button" onClick={() => navigate("/reservations", { state: { sessionId: s.id } })} aria-label={`在预约管理中查看「${t?.name ?? "课程"}」的签到`}
+                        className={`mt-1 text-left text-[11px] underline-offset-2 hover:underline ${progress.pending ? "font-medium text-amber-700" : "text-emerald-700"}`}>
+                        {progress.text} ›
+                      </button>
+                    )}
                   </div>
                 </div>
               );

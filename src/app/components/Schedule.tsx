@@ -105,6 +105,7 @@ type TimelineProps = {
   sessions:  ClassSession[];
   templates: ClassTemplate[];
   progress?: (s: ClassSession) => CheckInProgress | null;
+  onOpenBookings?: (s: ClassSession) => void;
   onEdit:    (s: ClassSession) => void;
   onCreate:  (date?: string, start?: string, end?: string) => void;
   goToDay:   (i: number) => void;
@@ -126,7 +127,7 @@ function yToSnap(y: number) {
   };
 }
 
-function TimelineWeekView({ days, sessions, templates, progress, onEdit, onCreate, goToDay }: TimelineProps) {
+function TimelineWeekView({ days, sessions, templates, progress, onOpenBookings, onEdit, onCreate, goToDay }: TimelineProps) {
   const tplById = (id: string) => templates.find(t => t.id === id);
   const [hover, setHover] = useState<{ col: number; y: number } | null>(null);
   const snap = hover ? yToSnap(hover.y) : null;
@@ -283,7 +284,9 @@ function TimelineWeekView({ days, sessions, templates, progress, onEdit, onCreat
                         )}
                         {height >= 70 && (
                           <div className={`text-[10px] mt-auto flex items-center gap-1.5 ${colors.sub}`}>
-                            {(() => { const p = progress?.(s); return p ? <span className={p.pending ? "font-semibold text-amber-700" : ""}>{p.short}</span> : <span>{s.booked} / {cap}</span>; })()}
+                            {(() => { const p = progress?.(s); return p
+                              ? <button type="button" onClick={(event) => { event.stopPropagation(); onOpenBookings?.(s); }} aria-label={`在预约管理中查看「${t?.name ?? "课程"}」的签到`} className={`underline-offset-2 hover:underline ${p.pending ? "font-semibold text-amber-700" : ""}`}>{p.short}</button>
+                              : <span>{s.booked} / {cap}</span>; })()}
                             {isFull && (
                               <span className="text-[9px] px-1.5 py-0.5 rounded bg-rose-500 text-white font-semibold">已满</span>
                             )}
@@ -315,11 +318,13 @@ type Props = {
   templates: ClassTemplate[];
   /** 签到 progress of a class that has started; null before it starts. */
   progress?: (s: ClassSession) => CheckInProgress | null;
+  /** Opens 预约管理 at a class, from its 签到 progress. */
+  onOpenBookings?: (s: ClassSession) => void;
   onEdit:    (s: ClassSession) => void;
   onCreate:  (date?: string, start?: string, end?: string) => void;
 };
 
-export function Schedule({ sessions, templates, progress, onEdit, onCreate }: Props) {
+export function Schedule({ sessions, templates, progress, onOpenBookings, onEdit, onCreate }: Props) {
   const [view, setView]             = useState<"week" | "day">("day");
   const [weekOffset, setWeekOffset] = useState(0);
   const todayIndex = (new Date().getDay() + 6) % 7; // Monday = 0
@@ -429,6 +434,7 @@ export function Schedule({ sessions, templates, progress, onEdit, onCreate }: Pr
           sessions={sessions}
           templates={templates}
           progress={progress}
+          onOpenBookings={onOpenBookings}
           onEdit={onEdit}
           onCreate={onCreate}
           goToDay={goToDay}
@@ -554,7 +560,12 @@ export function Schedule({ sessions, templates, progress, onEdit, onCreate }: Pr
                           style={{ width: `${Math.min(pct, 100)}%` }}
                         />
                       </div>
-                      {(() => { const p = progress?.(s); return p && <div className={`mt-1 text-right text-[11px] leading-snug ${p.pending ? "font-medium text-amber-700" : "text-emerald-700"}`}><div className="whitespace-nowrap">{p.short}</div>{p.detail && <div className="whitespace-nowrap">{p.detail}</div>}</div>; })()}
+                      {(() => { const p = progress?.(s); return p && (
+                        <button type="button" onClick={(event) => { event.stopPropagation(); onOpenBookings?.(s); }} aria-label={`在预约管理中查看「${t?.name ?? "课程"}」的签到`}
+                          className={`mt-1 block w-full text-right text-[11px] leading-snug underline-offset-2 hover:underline ${p.pending ? "font-medium text-amber-700" : "text-emerald-700"}`}>
+                          <span className="block whitespace-nowrap">{p.short}{!p.detail && " ›"}</span>{p.detail && <span className="block whitespace-nowrap">{p.detail} ›</span>}
+                        </button>
+                      ); })()}
                     </div>
                   </div>
                 );
