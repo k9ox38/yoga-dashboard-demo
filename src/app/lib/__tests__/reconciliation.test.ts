@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { demoOrders, demoReconRecords, type DemoOrder, type DemoReconRecord } from "../demoCommerce";
+import { buildDemoOrders, buildDemoReconRecords, demoOrders, demoReconRecords, type DemoOrder, type DemoReconRecord } from "../demoCommerce";
 import { RECON_CHANNEL, autoMatch, claimedOrders, matchWarnings, orderReconStatus } from "../reconciliation";
 
 const order = (orderNo: string, payChannel: DemoOrder["payChannel"], actualAmount: number, paidAt: string, status: DemoOrder["status"] = "已支付") =>
@@ -21,11 +21,25 @@ describe("对账管理's sample records", () => {
     }
   });
 
-  it("count 7 matched, 6 unmatched and 2 with the wrong amount; 孙菲's short bank transfer is one", () => {
+  it("count 6 matched, 7 unmatched and 2 with the wrong amount; 孙菲's short bank transfer is one", () => {
     const count = (status: DemoReconRecord["matchStatus"]) => demoReconRecords.filter((record) => record.matchStatus === status).length;
-    expect([count("已匹配"), count("未匹配"), count("金额不符")]).toEqual([7, 6, 2]);
+    expect([count("已匹配"), count("未匹配"), count("金额不符")]).toEqual([6, 7, 2]);
     const short = demoReconRecords.find((record) => record.channelTradeNo === "BANK-DEMO-MISMATCH")!;
     expect(demoOrders.find((item) => item.orderNo === short.matchedOrderNo)).toMatchObject({ userName: "孙菲", packageName: "季卡", status: "待支付", actualAmount: 1800 });
+  });
+});
+
+describe("自动匹配 on the sample data", () => {
+  it("pairs the newest payment with 林晓's order on any day, and never gives an order two payments", () => {
+    for (let offset = -30; offset <= 60; offset += 3) {
+      const today = new Date(2026, 11, 23 + offset, 12);
+      const orders = buildDemoOrders(today);
+      const { records } = autoMatch(buildDemoReconRecords(orders, today), orders);
+      const newest = records.find((record) => record.channelTradeNo === "4200002234567890")!;
+      expect(orders.find((item) => item.orderNo === newest.matchedOrderNo), today.toDateString()).toMatchObject({ userName: "林晓", packageName: "10 节课时包" });
+      const orderNos = records.filter((record) => record.matchStatus !== "未匹配").map((record) => record.matchedOrderNo);
+      expect(new Set(orderNos).size, today.toDateString()).toBe(orderNos.length);
+    }
   });
 });
 
@@ -80,7 +94,8 @@ describe("an order's 对账 status in 订单管理", () => {
   const find = (no: string) => demoOrders.find((item) => item.orderNo.endsWith(no) || item.id === no)!;
 
   it("names the payment that matches it, and the difference when it is off", () => {
-    expect(orderReconStatus(find("o01"), demoReconRecords)).toMatchObject({ status: "已对账", record: { channelTradeNo: "4200002234567890" }, difference: 0 });
+    expect(orderReconStatus(find("o02"), demoReconRecords)).toMatchObject({ status: "已对账", record: { channelTradeNo: "4200002234567891" }, difference: 0 });
+    expect(orderReconStatus(find("o01"), demoReconRecords)).toEqual({ status: "未对账" });
     expect(orderReconStatus(find("o03"), demoReconRecords)).toMatchObject({ status: "金额不符", record: { channelTradeNo: "BANK-DEMO-MISMATCH", amount: 1750 }, difference: -50 });
   });
 

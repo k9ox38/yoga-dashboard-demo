@@ -38,6 +38,7 @@ export function Orders() {
   const [search, setSearch]     = useState("");
   const [fStatus, setFStatus]   = useState<"" | OrderStatus>("");
   const [fChannel, setFChannel] = useState<"" | PayChannel>("");
+  const [fRecon, setFRecon]     = useState<"" | OrderRecon["status"]>("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo]     = useState("");
   const [refreshing, setRefreshing] = useState(false);
@@ -50,14 +51,18 @@ export function Orders() {
     if (orderId) setSelectedId(orderId);
   }, [location.key, location.state]);
 
+  // Each order's 对账 status, from the same records as 对账管理.
+  const reconOf = useMemo(() => new Map(orders.map((o) => [o.id, orderReconStatus(o, reconRecords).status])), [orders, reconRecords]);
+  const reconCount = (status: OrderRecon["status"]) => orders.filter((o) => reconOf.get(o.id) === status).length;
   const filtered = useMemo(() => orders.filter((o) => {
     if (search && !o.orderNo.includes(search) && !o.userName.includes(search)) return false;
     if (fStatus  && o.status     !== fStatus)  return false;
     if (fChannel && o.payChannel !== fChannel) return false;
+    if (fRecon   && reconOf.get(o.id) !== fRecon) return false;
     if (dateFrom && o.createdAt.slice(0, 10) < dateFrom) return false;
     if (dateTo   && o.createdAt.slice(0, 10) > dateTo)   return false;
     return true;
-  }), [orders, search, fStatus, fChannel, dateFrom, dateTo]);
+  }), [orders, search, fStatus, fChannel, fRecon, reconOf, dateFrom, dateTo]);
 
   const stats = useMemo(() => ({
     total:         orders.length,
@@ -168,6 +173,10 @@ export function Orders() {
           <option value="">全部渠道</option>
           {(["微信支付","现金","银行卡","其他"] as PayChannel[]).map(c => <option key={c}>{c}</option>)}
         </Sel>
+        <Sel value={fRecon} onChange={(v) => setFRecon(v as "" | OrderRecon["status"])}>
+          <option value="">全部对账状态</option>
+          {RECON_STATUSES.map(status => <option key={status} value={status}>{status}（{reconCount(status)}）</option>)}
+        </Sel>
         <DateRangePicker from={dateFrom} to={dateTo} onChange={(from, to) => { setDateFrom(from); setDateTo(to); }} />
         <div className="flex-1" />
         <button onClick={() => setModal({ kind: "offline" })} className="h-9 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-700 flex items-center gap-1.5">
@@ -184,7 +193,7 @@ export function Orders() {
           {/* Columns size to their content and share any spare width; the table only scrolls when the content itself is wider than the panel. */}
           <table className="w-full min-w-max text-left">
             <thead><tr className="whitespace-nowrap bg-stone-50 border-b border-stone-100 text-xs text-[#6B7280]">
-              <th className="px-4 py-2.5 font-normal">订单号</th><th className="px-4 py-2.5 font-normal">用户</th><th className="px-4 py-2.5 font-normal">套餐</th><th className="px-4 py-2.5 font-normal">渠道</th><th className="px-4 py-2.5 text-right font-normal">实付金额</th><th className="py-2.5 pl-6 pr-4 font-normal">状态</th><th className="px-4 py-2.5 font-normal">创建时间</th><th className="sticky right-0 z-10 w-[110px] bg-stone-50 px-4 py-2.5 font-normal">操作</th>
+              <th className="px-4 py-2.5 font-normal">订单号</th><th className="px-4 py-2.5 font-normal">用户</th><th className="px-4 py-2.5 font-normal">套餐</th><th className="px-4 py-2.5 font-normal">渠道</th><th className="px-4 py-2.5 text-right font-normal">实付金额</th><th className="py-2.5 pl-6 pr-4 font-normal">状态</th><th className="px-4 py-2.5 font-normal">对账</th><th className="px-4 py-2.5 font-normal">创建时间</th><th className="sticky right-0 z-10 w-[110px] bg-stone-50 px-4 py-2.5 font-normal">操作</th>
             </tr></thead>
             <tbody>{filtered.map((o) => {
               const received = !["待支付", "支付失败", "已关闭"].includes(o.status);
@@ -195,6 +204,7 @@ export function Orders() {
                 <td className="whitespace-nowrap px-4 py-3 text-xs text-stone-700">{o.payChannel}</td>
                 <td className="px-4 py-3 text-right tabular-nums">{received ? o.status === "已退款" ? <><div className="whitespace-nowrap text-sm font-medium text-[#6B7280] line-through">¥{o.actualAmount.toLocaleString()}</div><div className="mt-0.5 whitespace-nowrap text-right text-xs text-[#6B7280]">已退 ¥{(o.refundAmount ?? o.actualAmount).toLocaleString()}</div></> : <><div className="whitespace-nowrap text-sm font-semibold text-stone-900">¥{o.actualAmount.toLocaleString()}</div>{o.pointsDeduction > 0 && <div className="mt-0.5 whitespace-nowrap text-right text-xs text-[#6B7280]">积分 -¥{o.pointsDeduction.toLocaleString()}</div>}</> : <span className="text-sm text-[#6B7280]">—</span>}</td>
                 <td className="py-3 pl-6 pr-4"><span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${statusBadge[o.status]}`}>{o.status}</span></td>
+                <td className="px-4 py-3">{reconOf.get(o.id) === "无需对账" ? <span className="text-xs text-stone-300">—</span> : <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${RECON_BADGE[reconOf.get(o.id)!]}`}>{reconOf.get(o.id)}</span>}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-xs text-[#6B7280]">{o.createdAt.slice(0, 16)}</td>
                 <td className="sticky right-0 w-[110px] bg-white px-3 py-3 transition-colors group-hover:bg-[#f4fbf7]"><div className="flex items-center justify-end gap-2 whitespace-nowrap">
                   {o.status === "待支付" && <button onClick={(event) => { event.stopPropagation(); setModal({ kind: "confirm_pay", order: o }); }} className="h-7 rounded bg-emerald-600 px-2 text-xs text-white hover:bg-emerald-700">确认支付</button>}
@@ -206,7 +216,7 @@ export function Orders() {
             })}</tbody>
           </table>
         </div>
-        {filtered.length === 0 && <div className="py-16 text-center text-sm text-[#6B7280]">暂无匹配订单</div>}
+        {filtered.length === 0 && <div className="py-16 text-center text-sm text-[#6B7280]">{fRecon ? `暂无${fRecon}的订单` : "暂无匹配订单"}</div>}
       </div>
 
       {/* Modals */}
@@ -265,15 +275,17 @@ function OrderDetailDrawer({ order: o, recon, onReconcile, onClose, onAction, on
 }
 
 /** 对账: the channel payment that stands for the order, how far it is off, or that none does yet. */
+const RECON_STATUSES: OrderRecon["status"][] = ["未对账", "金额不符", "已对账", "无需对账"];
+const RECON_BADGE: Record<OrderRecon["status"], string> = {
+  已对账: "bg-emerald-50 text-emerald-700", 金额不符: "bg-rose-50 text-rose-600", 未对账: "bg-amber-50 text-amber-700", 无需对账: "bg-stone-100 text-stone-500",
+};
+
 function ReconSection({ recon, onReconcile }: { recon: OrderRecon; onReconcile: () => void }) {
-  const badge: Record<OrderRecon["status"], string> = {
-    已对账: "bg-emerald-50 text-emerald-700", 金额不符: "bg-rose-50 text-rose-600", 未对账: "bg-amber-50 text-amber-700", 无需对账: "bg-stone-100 text-stone-500",
-  };
   return (
     <section>
       <div className="flex items-center justify-between gap-3"><div className="text-xs text-[#6B7280]">对账</div><button onClick={onReconcile} className="text-xs text-emerald-700 hover:underline">去对账管理</button></div>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-        <span className={`rounded-full px-2 py-0.5 text-xs ${badge[recon.status]}`}>{recon.status}</span>
+        <span className={`rounded-full px-2 py-0.5 text-xs ${RECON_BADGE[recon.status]}`}>{recon.status}</span>
         {"record" in recon
           ? <span className="text-stone-700">{recon.record.channel} · <span className="font-mono text-xs">{recon.record.channelTradeNo}</span> · ¥{recon.record.amount.toLocaleString()} · {recon.record.tradeTime.slice(5, 16)}</span>
           : <span className="text-stone-500">{recon.status === "未对账" ? "已收款，暂无对应的渠道流水" : "未收款，无需对账"}</span>}

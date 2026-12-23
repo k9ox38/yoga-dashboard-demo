@@ -381,7 +381,9 @@ type ReconSpec = {
 };
 
 const RECON_SPECS: ReconSpec[] = [
-  { id: "r01", channel: "微信支付", channelTradeNo: "4200002234567890", amount: 1200, dayOffset: -2, time: "09:12:58", matchStatus: "已匹配", matchedOrderId: "o01", matchedAmount: 1200 },
+  // The newest payment is imported but not matched yet: 自动匹配 pairs it with 林晓's order (o01), whatever the day,
+  // since both are dated from today. (Payments dated from today can't rely on the generated orders, whose days are fixed.)
+  { id: "r01", channel: "微信支付", channelTradeNo: "4200002234567890", amount: 1200, dayOffset: -2, time: "09:12:58", matchStatus: "未匹配" },
   { id: "r02", channel: "微信支付", channelTradeNo: "4200002234567891", amount: 630, dayOffset: -4, time: "14:22:45", matchStatus: "已匹配", matchedOrderId: "o02", matchedAmount: 630 },
   { id: "r03", channel: "微信支付", channelTradeNo: "4200002234567895", amount: 680, dayOffset: -3, time: "11:34:20", matchStatus: "未匹配" },
   { id: "r04", channel: "银行", channelTradeNo: "BANK-DEMO-UNMATCH", amount: 1800, dayOffset: -3, time: "09:05:00", matchStatus: "未匹配" },
