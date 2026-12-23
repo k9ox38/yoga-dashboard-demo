@@ -2,10 +2,10 @@ import { TrendingUp, Users, CalendarCheck, DollarSign, ArrowUpRight, ArrowDownRi
 import { useNavigate } from "react-router";
 import { useMemo } from "react";
 import { BarChart, Bar, Cell, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
-import { bookingsAhead } from "../lib/liveClasses";
+import { bookingsAhead, checkInProgress, classStatus } from "../lib/liveClasses";
 import { LiveBadge } from "./reports/ReportUi";
 import { useStore } from "../store-context";
-import { localDate } from "../lib/dates";
+import { localDate, localDateTime } from "../lib/dates";
 import { difficultyLabel } from "../lib/difficulty";
 import { createSampleModel, ledgerStart } from "../lib/reportSamples";
 import { monthRanges } from "../lib/reportPeriods";
@@ -159,6 +159,8 @@ export function Dashboard() {
               const cap = t?.capacity ?? 0;
               const booked = s.booked;
               const pct = cap ? Math.round((booked / cap) * 100) : 0;
+              // Once the class has started: its 签到 progress from 预约管理.
+              const progress = checkInProgress(classStatus(s, localDateTime(), { templates, reservations }));
               return (
                 <div key={s.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-3 rounded-lg border border-stone-200 hover:border-emerald-300 transition-colors">
                   <div className="w-14 shrink-0 text-center">
@@ -184,6 +186,7 @@ export function Dashboard() {
                     <div className="h-1.5 bg-stone-100 rounded-full overflow-hidden">
                       <div className={`h-full ${pct >= 100 ? "bg-rose-500" : pct >= 80 ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${Math.min(pct, 100)}%` }} />
                     </div>
+                    {progress && <div className={`mt-1 text-[11px] ${progress.pending ? "font-medium text-amber-700" : "text-emerald-700"}`}>{progress.text}</div>}
                   </div>
                 </div>
               );

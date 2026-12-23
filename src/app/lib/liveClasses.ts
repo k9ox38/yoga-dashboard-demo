@@ -52,7 +52,7 @@ export type DayClasses = {
 /** Where a class stands today, for the schedule list. */
 export type ClassStatus =
   | { kind: "group"; started: boolean; attended: number; waiting: number; absent: number; cancelled: number }
-  | { kind: "private"; status: Reservation["status"] | null };
+  | { kind: "private"; started: boolean; status: Reservation["status"] | null };
 
 const ACTIVE: Array<Reservation["status"]> = ["已确认", "已签到", "未到"];
 
@@ -151,7 +151,7 @@ export function classStatus(session: ClassSession, now: string, { templates, res
   const bookings = reservations.filter((item) => item.sessionId === session.id);
   if (template?.format === "私教") {
     const current = bookings.find((item) => holdsSeat(item.status)) ?? bookings[0];
-    return { kind: "private", status: current?.status ?? null };
+    return { kind: "private", started: hasStarted(session, now), status: current?.status ?? null };
   }
   const count = (status: Reservation["status"]) => bookings.filter((item) => item.status === status).length;
   return {
@@ -206,4 +206,26 @@ export function endedWithWaiting(now: string, { sessions, templates, reservation
     }))
     .filter((item) => item.waiting > 0)
     .sort((a, b) => `${a.session.date} ${a.session.start}`.localeCompare(`${b.session.date} ${b.session.start}`));
+}
+
+/** `text` in full; `short` and `detail` split it into two lines where space is tight. */
+export type CheckInProgress = { text: string; short: string; detail: string; pending: boolean };
+
+/**
+ * 签到 progress for a class that has started, as 概览 and 排课 show it: "签到 3/4 · 待签到 1" (short
+ * "签到 3/4"), or 已签到 / 待签到 / 未到 for a private session. `pending` while anyone is still 待签到.
+ * Null before the class starts, or when nobody is booked.
+ */
+export function checkInProgress(status: ClassStatus): CheckInProgress | null {
+  if (!status.started) return null;
+  if (status.kind === "private") {
+    if (!status.status || status.status === "已取消") return null;
+    const text = status.status === "已签到" ? "已签到" : status.status === "未到" ? "未到" : "待签到";
+    return { text, short: text, detail: "", pending: status.status === "已确认" };
+  }
+  const booked = status.attended + status.waiting + status.absent;
+  if (!booked) return null;
+  const short = `签到 ${status.attended}/${booked}`;
+  const detail = [status.waiting ? `待签到 ${status.waiting}` : "", status.absent ? `未到 ${status.absent}` : ""].filter(Boolean).join(" · ");
+  return { text: detail ? `${short} · ${detail}` : short, short, detail, pending: status.waiting > 0 };
 }

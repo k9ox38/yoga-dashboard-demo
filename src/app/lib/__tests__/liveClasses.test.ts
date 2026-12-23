@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, instructors, packageProducts, reservations, type ClassSession, type Reservation } from "../../components/data";
 import { addDays, localDate } from "../dates";
-import { bookingsAhead, byClassTime, endedWithWaiting, waitingBookings, canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
+import { bookingsAhead, byClassTime, checkInProgress, endedWithWaiting, waitingBookings, canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
 import { ALL_COACHES, coachRows, createSampleModel, type ReportFilter } from "../reportSamples";
 
 // Seed sessions and bookings are dated from the real today, so these tests are too.
@@ -53,7 +53,7 @@ describe("today's classes from 排课 and 预约管理", () => {
     expect(classStatus(session("s2"), noon, source())).toEqual({ kind: "group", started: true, attended: 0, waiting: 2, absent: 1, cancelled: 1 });
     expect(classStatus(session("s1"), noon, source(twoSignedIn()))).toEqual({ kind: "group", started: true, attended: 2, waiting: 2, absent: 0, cancelled: 1 });
     expect(classStatus(session("s3"), noon, source())).toMatchObject({ kind: "group", started: false });
-    expect(classStatus(session("s11"), noon, source())).toEqual({ kind: "private", status: "已确认" });
+    expect(classStatus(session("s11"), noon, source())).toEqual({ kind: "private", started: false, status: "已确认" });
   });
 
   it("a booking can be marked 缺席 only once its class has started, and only while 已确认", () => {
@@ -252,5 +252,26 @@ describe("其余标记缺席", () => {
     expect(rest(at("06:59"))).toEqual([]);
     expect(rest(at("08:30"))).toEqual(["林晓", "孙菲", "叶青", "冯露"]);
     expect(rest(at("08:30"), twoSignedIn())).toEqual(["叶青", "冯露"]);
+  });
+});
+
+describe("签到 progress on 概览 and 排课", () => {
+  it("shows nothing before a class starts, then 签到 x/booked with what is still 待签到 or 未到", () => {
+    expect(checkInProgress(classStatus(session("s1"), at("06:59"), source()))).toBeNull();
+    expect(checkInProgress(classStatus(session("s1"), noon, source()))).toEqual({ text: "签到 0/4 · 待签到 4", short: "签到 0/4", detail: "待签到 4", pending: true });
+    expect(checkInProgress(classStatus(session("s1"), noon, source(twoSignedIn())))).toEqual({ text: "签到 2/4 · 待签到 2", short: "签到 2/4", detail: "待签到 2", pending: true });
+    expect(checkInProgress(classStatus(session("s2"), noon, source()))).toEqual({ text: "签到 0/3 · 待签到 2 · 未到 1", short: "签到 0/3", detail: "待签到 2 · 未到 1", pending: true });
+    const done = ["r1", "r12", "r13"].reduce((list, id) => withStatus(id, "已签到", list), withStatus("r14", "未到"));
+    expect(checkInProgress(classStatus(session("s1"), noon, source(done)))).toEqual({ text: "签到 3/4 · 未到 1", short: "签到 3/4", detail: "未到 1", pending: false });
+    const all = ["r1", "r12", "r13", "r14"].reduce((list, id) => withStatus(id, "已签到", list), reservations);
+    expect(checkInProgress(classStatus(session("s1"), noon, source(all)))).toEqual({ text: "签到 4/4", short: "签到 4/4", detail: "", pending: false });
+  });
+
+  it("gives a private session 待签到, 已签到 or 未到 once it has started", () => {
+    const s11 = session("s11");
+    expect(checkInProgress(classStatus(s11, `${s11.date} 00:00`, source()))).toBeNull();
+    expect(checkInProgress(classStatus(s11, "9999-12-31 23:59", source()))).toEqual({ text: "待签到", short: "待签到", detail: "", pending: true });
+    expect(checkInProgress(classStatus(s11, "9999-12-31 23:59", source(withStatus("r11", "已签到"))))).toMatchObject({ text: "已签到", pending: false });
+    expect(checkInProgress(classStatus(s11, "9999-12-31 23:59", source(withStatus("r11", "未到"))))).toMatchObject({ text: "未到", pending: false });
   });
 });

@@ -5,6 +5,7 @@ import { ScheduleExportDialog } from "./ScheduleExportDialog";
 import { DifficultyStars } from "./Difficulty";
 import { buildScheduleWeek, paletteIndex } from "../lib/scheduleImage";
 import { addDays } from "../lib/dates";
+import type { CheckInProgress } from "../lib/liveClasses";
 
 /* ── constants ──────────────────────────────────── */
 
@@ -103,6 +104,7 @@ type TimelineProps = {
   days:      Date[];
   sessions:  ClassSession[];
   templates: ClassTemplate[];
+  progress?: (s: ClassSession) => CheckInProgress | null;
   onEdit:    (s: ClassSession) => void;
   onCreate:  (date?: string, start?: string, end?: string) => void;
   goToDay:   (i: number) => void;
@@ -124,7 +126,7 @@ function yToSnap(y: number) {
   };
 }
 
-function TimelineWeekView({ days, sessions, templates, onEdit, onCreate, goToDay }: TimelineProps) {
+function TimelineWeekView({ days, sessions, templates, progress, onEdit, onCreate, goToDay }: TimelineProps) {
   const tplById = (id: string) => templates.find(t => t.id === id);
   const [hover, setHover] = useState<{ col: number; y: number } | null>(null);
   const snap = hover ? yToSnap(hover.y) : null;
@@ -281,7 +283,7 @@ function TimelineWeekView({ days, sessions, templates, onEdit, onCreate, goToDay
                         )}
                         {height >= 70 && (
                           <div className={`text-[10px] mt-auto flex items-center gap-1.5 ${colors.sub}`}>
-                            <span>{s.booked} / {cap}</span>
+                            {(() => { const p = progress?.(s); return p ? <span className={p.pending ? "font-semibold text-amber-700" : ""}>{p.short}</span> : <span>{s.booked} / {cap}</span>; })()}
                             {isFull && (
                               <span className="text-[9px] px-1.5 py-0.5 rounded bg-rose-500 text-white font-semibold">已满</span>
                             )}
@@ -311,11 +313,13 @@ function TimelineWeekView({ days, sessions, templates, onEdit, onCreate, goToDay
 type Props = {
   sessions:  ClassSession[];
   templates: ClassTemplate[];
+  /** 签到 progress of a class that has started; null before it starts. */
+  progress?: (s: ClassSession) => CheckInProgress | null;
   onEdit:    (s: ClassSession) => void;
   onCreate:  (date?: string, start?: string, end?: string) => void;
 };
 
-export function Schedule({ sessions, templates, onEdit, onCreate }: Props) {
+export function Schedule({ sessions, templates, progress, onEdit, onCreate }: Props) {
   const [view, setView]             = useState<"week" | "day">("day");
   const [weekOffset, setWeekOffset] = useState(0);
   const todayIndex = (new Date().getDay() + 6) % 7; // Monday = 0
@@ -424,6 +428,7 @@ export function Schedule({ sessions, templates, onEdit, onCreate }: Props) {
           days={days}
           sessions={sessions}
           templates={templates}
+          progress={progress}
           onEdit={onEdit}
           onCreate={onCreate}
           goToDay={goToDay}
@@ -549,6 +554,7 @@ export function Schedule({ sessions, templates, onEdit, onCreate }: Props) {
                           style={{ width: `${Math.min(pct, 100)}%` }}
                         />
                       </div>
+                      {(() => { const p = progress?.(s); return p && <div className={`mt-1 text-right text-[11px] leading-snug ${p.pending ? "font-medium text-amber-700" : "text-emerald-700"}`}><div className="whitespace-nowrap">{p.short}</div>{p.detail && <div className="whitespace-nowrap">{p.detail}</div>}</div>; })()}
                     </div>
                   </div>
                 );
