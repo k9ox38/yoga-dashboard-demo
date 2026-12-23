@@ -162,3 +162,24 @@ export function unreconciledOrders(orders: DemoOrder[], records: DemoReconRecord
     .filter(([, count]) => count > 0);
   return { count: open.length, amount: open.reduce((sum, order) => sum + order.actualAmount, 0), byChannel };
 }
+
+/**
+ * What 确认支付 should tell staff about the order's money: a matched payment that agrees (ok), one
+ * that is short or over (warn: confirming still records the full amount, and the payment stays
+ * 金额不符), or none yet (the order will show as 未对账).
+ */
+export function payConfirmNote(order: DemoOrder, records: DemoReconRecord[]): { tone: "ok" | "warn" | "none"; lines: string[] } {
+  const recon = orderReconStatus(order, records);
+  if ("record" in recon) {
+    const { record, difference } = recon;
+    const payment = `${record.channelTradeNo}（${record.channel} ¥${record.amount.toLocaleString()} · ${record.tradeTime.slice(5, 16)}）`;
+    if (difference === 0) return { tone: "ok", lines: [`已有匹配流水 ${payment}，金额一致`] };
+    return { tone: "warn", lines: [
+      `对账管理中匹配的流水 ${payment}比订单${difference < 0 ? "少" : "多"} ¥${Math.abs(difference).toLocaleString()}`,
+      `确认后订单记为已支付 ¥${order.actualAmount.toLocaleString()}，该流水仍为「金额不符」，需人工核查`,
+    ] };
+  }
+  return { tone: "none", lines: [
+    `对账管理中暂无该订单的流水，确认后订单显示为「未对账」${HAND_ENTERED.includes(order.payChannel) ? "，可在订单详情中「登记收款」" : ""}`,
+  ] };
+}

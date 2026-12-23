@@ -4,7 +4,7 @@ import { Search, RefreshCw, Plus, X, ChevronRight, AlertCircle, CheckCircle2, Cl
 import { useStore } from "../store-context";
 import { localDate, localDateTime } from "../lib/dates";
 import { cashReceived, type DemoOrder, type OrderStatus, type PayChannel } from "../lib/demoCommerce";
-import { HAND_ENTERED, RECON_CHANNEL, insertByTime, matchTo, matchWarnings, orderReconStatus, possibleDuplicates, reconLink, recordPayment, type OrderRecon, type PaymentEntry } from "../lib/reconciliation";
+import { HAND_ENTERED, RECON_CHANNEL, insertByTime, matchTo, matchWarnings, orderReconStatus, payConfirmNote, possibleDuplicates, reconLink, recordPayment, type OrderRecon, type PaymentEntry } from "../lib/reconciliation";
 import type { DemoReconRecord } from "../lib/demoCommerce";
 import { cardBalanceText, cardForOrder } from "../lib/memberCards";
 import { DateRangePicker } from "./DatePicker";
@@ -103,6 +103,11 @@ export function Orders() {
   const update = (id: string, patch: Partial<Order>) => updateOrder(id, patch);
 
   const confirmPay = (o: Order) => {
+    // Confirming despite a short or over payment is a decision worth keeping in 审计日志.
+    const note = payConfirmNote(o, reconRecords);
+    const recon = orderReconStatus(o, reconRecords);
+    if (note.tone === "warn" && "record" in recon) recordAudit({ actionType: "更新", objectType: "对账", objectId: o.orderNo,
+      description: `确认支付时流水金额不符：订单 ${o.orderNo}（${o.userName} · ${o.packageName}）¥${o.actualAmount.toLocaleString()}，流水 ${recon.record.channelTradeNo} ¥${recon.record.amount.toLocaleString()}（${recon.difference < 0 ? "少" : "多"} ¥${Math.abs(recon.difference).toLocaleString()}）` });
     payOrder(o.id);
     setModal({ kind: "none" });
   };
@@ -249,7 +254,7 @@ export function Orders() {
       {selectedOrder && <OrderDetailDrawer order={selectedOrder} recon={orderReconStatus(selectedOrder, reconRecords)} onReconcile={() => navigate("/reconciliation", { state: reconLink(selectedOrder, reconRecords) })} onRecordPayment={HAND_ENTERED.includes(selectedOrder.payChannel) ? () => setModal({ kind: "record_payment", order: selectedOrder }) : undefined} onClose={() => setSelectedId(null)} onOpenMember={members.some((member) => member.id === selectedOrder.memberId) ? () => navigate("/members", { state: { memberId: selectedOrder.memberId, tab: "购卡记录" } }) : undefined} onAction={(action) => { if (action === "pay") setModal({ kind: "confirm_pay", order: selectedOrder }); else if (action === "refund") setModal({ kind: "refund", order: selectedOrder }); else if (action === "confirm_refund") setModal({ kind: "confirm_refund", order: selectedOrder }); else setModal({ kind: "close_order", order: selectedOrder }); }} />}
       {modal.kind === "record_payment" && <RecordPaymentModal order={modal.order} records={reconRecords} onClose={() => setModal({ kind: "none" })} onRecord={recordOrderPayment} onMatchExisting={matchExistingPayment} />}
       {modal.kind === "offline"        && <OfflineOrderModal members={memberOptions} packages={packageOptions} onClose={() => setModal({ kind: "none" })} onSubmit={submitOffline} />}
-      {modal.kind === "confirm_pay"    && <ConfirmModal title="确认支付" desc={`确认将订单 ${modal.order.orderNo} 标记为「已支付」？\n实付金额 ¥${modal.order.actualAmount.toLocaleString()}。\n${cardNote(modal.order, "pay")}`} confirmLabel="确认已支付" confirmCls="bg-emerald-600 hover:bg-emerald-700 text-white" onClose={() => setModal({ kind: "none" })} onConfirm={() => confirmPay(modal.order)} />}
+      {modal.kind === "confirm_pay"    && <ConfirmModal title="确认支付" desc={`确认将订单 ${modal.order.orderNo} 标记为「已支付」？\n实付金额 ¥${modal.order.actualAmount.toLocaleString()}。\n${cardNote(modal.order, "pay")}`} note={payConfirmNote(modal.order, reconRecords)} confirmLabel={payConfirmNote(modal.order, reconRecords).tone === "warn" ? "仍确认已支付" : "确认已支付"} confirmCls="bg-emerald-600 hover:bg-emerald-700 text-white" onClose={() => setModal({ kind: "none" })} onConfirm={() => confirmPay(modal.order)} />}
       {modal.kind === "refund"         && <RefundModal order={modal.order} cardNote={cardNote(modal.order, "refund_request")} onClose={() => setModal({ kind: "none" })} onSubmit={(amount, reason) => submitRefund(modal.order, amount, reason)} />}
       {modal.kind === "confirm_refund" && <ConfirmModal title="确认退款" desc={`确认向 ${modal.order.userName} 退款 ¥${(modal.order.refundAmount ?? modal.order.actualAmount).toLocaleString()}？\n退款原因：${modal.order.refundReason ?? "—"}\n${cardNote(modal.order, "refund")}\n操作不可撤销，请确认无误。`} confirmLabel="确认退款" confirmCls="bg-rose-600 hover:bg-rose-700 text-white" onClose={() => setModal({ kind: "none" })} onConfirm={() => confirmRefund(modal.order)} />}
       {modal.kind === "close_order"    && <ConfirmModal title="关闭订单" desc={`确认关闭订单 ${modal.order.orderNo}？\n关闭后订单无法恢复，用户将无法继续支付。`} confirmLabel="确认关闭" confirmCls="bg-rose-600 hover:bg-rose-700 text-white" onClose={() => setModal({ kind: "none" })} onConfirm={() => closeOrder(modal.order)} />}
@@ -488,14 +493,23 @@ function RefundModal({ order: o, cardNote, onClose, onSubmit }: { order: Order; 
 
 /* ─── Confirm modal ──────────────────────────────── */
 
-function ConfirmModal({ title, desc, confirmLabel, confirmCls, onClose, onConfirm }: {
+function ConfirmModal({ title, desc, note, confirmLabel, confirmCls, onClose, onConfirm }: {
   title: string; desc: string; confirmLabel: string; confirmCls: string;
+  /** 对账: what the statement says about this order's money. */
+  note?: { tone: "ok" | "warn" | "none"; lines: string[] };
   onClose: () => void; onConfirm: () => void;
 }) {
+  const noteCls = { ok: "bg-emerald-50 text-emerald-700", warn: "border border-amber-200 bg-amber-50 text-amber-800", none: "bg-stone-50 text-stone-600" };
   return (
     <Modal title={title} onClose={onClose}>
-      <div className="p-6">
+      <div className="p-6 space-y-4">
         <p className="text-sm text-stone-700 whitespace-pre-line leading-relaxed">{desc}</p>
+        {note && (
+          <div className={`rounded-lg px-4 py-3 text-xs leading-5 ${noteCls[note.tone]}`}>
+            <div className="mb-0.5 font-medium">对账</div>
+            {note.lines.map((line) => <div key={line}>{note.tone === "warn" ? "⚠ " : note.tone === "ok" ? "✓ " : ""}{line}</div>)}
+          </div>
+        )}
       </div>
       <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-stone-200 bg-stone-50 rounded-b-2xl">
         <button onClick={onClose} className="h-9 px-4 rounded-lg border border-stone-200 hover:bg-white text-sm">取消</button>

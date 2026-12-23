@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildDemoOrders, buildDemoReconRecords, demoOrders, demoReconRecords, type DemoOrder, type DemoReconRecord } from "../demoCommerce";
-import { RECON_CHANNEL, autoMatch, claimedOrders, insertByTime, matchTo, matchWarnings, orderReconStatus, possibleDuplicates, reconLink, recordPayment, unmatchRecord, unreconciledOrders } from "../reconciliation";
+import { RECON_CHANNEL, autoMatch, claimedOrders, insertByTime, matchTo, matchWarnings, orderReconStatus, payConfirmNote, possibleDuplicates, reconLink, recordPayment, unmatchRecord, unreconciledOrders } from "../reconciliation";
 
 const order = (orderNo: string, payChannel: DemoOrder["payChannel"], actualAmount: number, paidAt: string, status: DemoOrder["status"] = "已支付") =>
   ({ ...demoOrders[0], id: orderNo, orderNo, payChannel, actualAmount, paidAt, createdAt: paidAt, status }) as DemoOrder;
@@ -241,5 +241,25 @@ describe("数据报表's 未对账 orders", () => {
     expect(unreconciledOrders(orders, [])).toEqual({ count: 2, amount: 6350, byChannel: [["银行卡", 1], ["现金", 1]] });
     const short = payment("s", "现金", 3100, "2026-11-15 18:00:00", { orderNo: "C-1", status: "金额不符" });
     expect(unreconciledOrders(orders, [short])).toEqual({ count: 1, amount: 3200, byChannel: [["银行卡", 1]] });
+  });
+});
+
+describe("确认支付's 对账 note", () => {
+  it("warns about 孙菲's ¥50 short bank transfer before her order is marked paid", () => {
+    const sun = demoOrders.find((item) => item.id === "o03")!;
+    const note = payConfirmNote(sun, demoReconRecords);
+    expect(note.tone).toBe("warn");
+    expect(note.lines[0]).toMatch(/^对账管理中匹配的流水 BANK-DEMO-MISMATCH（银行 ¥1,750 · \d\d-\d\d 16:10）比订单少 ¥50$/);
+    expect(note.lines[1]).toBe("确认后订单记为已支付 ¥1,800，该流水仍为「金额不符」，需人工核查");
+  });
+
+  it("says when a matched payment agrees, and when there is none yet", () => {
+    const unpaid = order("B-1", "银行卡", 1800, "2026-12-16 16:05:00", "待支付");
+    const exact = payment("e", "银行", 1800, "2026-12-16 16:10:00", { orderNo: "B-1" });
+    expect(payConfirmNote(unpaid, [exact])).toEqual({ tone: "ok", lines: ["已有匹配流水 T-e（银行 ¥1,800 · 12-16 16:10），金额一致"] });
+    expect(payConfirmNote(unpaid, [])).toEqual({ tone: "none", lines: ["对账管理中暂无该订单的流水，确认后订单显示为「未对账」，可在订单详情中「登记收款」"] });
+    expect(payConfirmNote(order("W-1", "微信支付", 680, "2026-12-16 16:05:00", "待支付"), [])).toEqual({ tone: "none", lines: ["对账管理中暂无该订单的流水，确认后订单显示为「未对账」"] });
+    const over = payment("o", "银行", 1900, "2026-12-16 16:10:00", { orderNo: "B-1", status: "金额不符" });
+    expect(payConfirmNote(unpaid, [over]).lines[0]).toContain("比订单多 ¥100");
   });
 });
