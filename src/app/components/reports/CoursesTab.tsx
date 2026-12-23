@@ -113,12 +113,12 @@ export const COURSE_METRICS: Array<[string, string]> = [
   ["偏低", "尚未开课的公开小班课，预约率低于未来 7 天预约率的 3/4（且低于 60%）"],
 ];
 
-export function CoursesTab({ report, today, onNavigate }: { report: CoursesReport; today: string; onNavigate: (path: string) => void }) {
+export function CoursesTab({ report, today, onNavigate }: { report: CoursesReport; today: string; onNavigate: (path: string, options?: { state?: unknown }) => void }) {
   return (
     <div className="space-y-5">
       <KpiGrid kpis={report.kpis} />
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[2fr_1fr]">
-        <UpcomingSchedule rows={report.upcoming} todayStatus={report.todayStatus} today={today} onSchedule={() => onNavigate("/schedule")} />
+        <UpcomingSchedule rows={report.upcoming} todayStatus={report.todayStatus} today={today} onSchedule={() => onNavigate("/schedule")} onOpenBookings={(sessionId) => onNavigate("/reservations", { state: { sessionId } })} />
         <Suggestions items={report.suggestions} onSchedule={() => onNavigate("/schedule")} />
       </div>
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
@@ -134,14 +134,14 @@ export function CoursesTab({ report, today, onNavigate }: { report: CoursesRepor
   );
 }
 
-function UpcomingSchedule({ rows, todayStatus, today, onSchedule }: { rows: UpcomingSession[]; todayStatus: Record<string, ClassStatus>; today: string; onSchedule: () => void }) {
+function UpcomingSchedule({ rows, todayStatus, today, onSchedule, onOpenBookings }: { rows: UpcomingSession[]; todayStatus: Record<string, ClassStatus>; today: string; onSchedule: () => void; onOpenBookings: (sessionId: string) => void }) {
   const tomorrow = addDays(today, 1);
   const days = [...new Set(rows.map((row) => row.date))];
   // 偏低 is measured against the week, so it points at the classes that stand out.
   const low = lowFillClasses(rows, localDateTime());
   return (
     <section className={`${cardClass} overflow-hidden`}>
-      <CardHeader title="未来 7 天排课" subtitle="按日期 · 预约人数取自排课 · 今天已开课的课程计入出勤" badge={<LiveBadge />} action={{ label: "去排课", onClick: onSchedule }} />
+      <CardHeader title="未来 7 天排课" subtitle="按日期 · 预约人数取自排课 · 今天的课程按签到计入出勤" badge={<LiveBadge />} action={{ label: "去排课", onClick: onSchedule }} />
       {rows.length === 0 ? <div className="px-5 py-10 text-center text-sm text-stone-500">未来 7 天暂无排课</div> : days.map((day) => {
         const own = rows.filter((row) => row.date === day);
         const load = upcomingGroupLoad(own);
@@ -151,7 +151,7 @@ function UpcomingSchedule({ rows, todayStatus, today, onSchedule }: { rows: Upco
               <span className="font-medium text-stone-700">{dayLabel(day, today, tomorrow)}</span>
               <span className="tabular-nums text-stone-500">{own.length} 节{load.classes ? ` · 小班已约 ${load.booked}/${load.capacity}` : ""}</span>
             </div>
-            {own.map((row) => <UpcomingRow key={row.id} row={row} status={todayStatus[row.id]} low={low.ids.has(row.id)} />)}
+            {own.map((row) => <UpcomingRow key={row.id} row={row} status={todayStatus[row.id]} low={low.ids.has(row.id)} onOpenBookings={() => onOpenBookings(row.id)} />)}
           </div>
         );
       })}
@@ -174,16 +174,20 @@ function statusText(status: ClassStatus): { text: string; counted: boolean } {
   return { text: `已开课 · 出勤 ${status.attended}${extra ? ` · ${extra}` : ""}`, counted: true };
 }
 
-function UpcomingRow({ row, status, low }: { row: UpcomingSession; status?: ClassStatus; low: boolean }) {
+function UpcomingRow({ row, status, low, onOpenBookings }: { row: UpcomingSession; status?: ClassStatus; low: boolean; onOpenBookings: () => void }) {
   const isPrivate = row.format === "私教";
   const today = status ? statusText(status) : null;
+  // Once a class has started, its line opens it in 预约管理 (签到, 全部签到, 其余标记缺席), as on 概览 and 排课.
+  const linkable = !!status?.started && (status.kind === "group" || (status.status != null && status.status !== "已取消"));
   return (
     <div className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-x-4 gap-y-2 border-t border-stone-100 px-5 py-3 first:border-0 sm:grid-cols-[72px_minmax(0,1fr)_200px]">
       <div className="text-sm tabular-nums text-stone-700">{row.start}<div className="text-xs text-stone-500">{row.end}</div></div>
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2"><span className="font-medium text-stone-900">{row.className}</span><TypeTag type={isPrivate ? "私教" : "小班"} />{!row.isVisible && <span className="inline-flex items-center gap-1 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-600"><EyeOff className="size-3" aria-hidden />未公开</span>}</div>
         <div className="mt-0.5 truncate text-xs text-stone-500">{row.instructor} · {row.room}</div>
-        {today && <div className={`mt-0.5 text-xs ${today.counted ? "text-emerald-700" : "text-stone-500"}`}>{today.text}</div>}
+        {today && (linkable
+          ? <button type="button" onClick={onOpenBookings} aria-label={`在预约管理中查看「${row.className}」的签到`} className={`mt-0.5 block text-left text-xs underline-offset-2 hover:underline ${(status?.kind === "group" && status.waiting) || (status?.kind === "private" && status.status === "已确认") ? "font-medium text-amber-700" : today.counted ? "text-emerald-700" : "text-stone-500"}`}>{today.text} ›</button>
+          : <div className={`mt-0.5 text-xs ${today.counted ? "text-emerald-700" : "text-stone-500"}`}>{today.text}</div>)}
       </div>
       <div className="col-start-2 flex items-center gap-2 sm:col-start-3">
         {isPrivate
