@@ -1,4 +1,5 @@
 import type { ClassSession, ClassTemplate, Reservation } from "../components/data";
+import { addDays } from "./dates";
 
 /*
  * A day's classes from the live store (排课 and 预约管理), for the reports from today on.
@@ -161,4 +162,26 @@ export function classStatus(session: ClassSession, now: string, { templates, res
     absent: count("未到"),
     cancelled: bookings.filter((item) => item.status === "已取消").length,
   };
+}
+
+const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+export type DayBookings = { date: string; label: string; bookings: number; signedIn: number | null };
+
+/**
+ * 概览's 预约 chart: today and the six days after it, from 预约管理. Each day has its bookings that
+ * hold a seat (counted as 今日预约 counts them) and, for today, how many are signed in; days ahead
+ * have no 签到 yet (null, so no bar is drawn).
+ */
+export function bookingsAhead(reservations: Array<Pick<Reservation, "date" | "status">>, today: string, days = 7): DayBookings[] {
+  return Array.from({ length: days }, (_, offset) => {
+    const date = addDays(today, offset);
+    const own = reservations.filter((item) => item.date === date);
+    return {
+      date,
+      label: offset === 0 ? "今天" : WEEKDAYS[new Date(`${date}T00:00:00`).getDay()],
+      bookings: own.filter((item) => holdsSeat(item.status)).length,
+      signedIn: offset === 0 ? own.filter((item) => item.status === "已签到").length : null,
+    };
+  });
 }

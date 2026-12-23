@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, instructors, packageProducts, reservations, type ClassSession, type Reservation } from "../../components/data";
 import { addDays, localDate } from "../dates";
-import { byClassTime, canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
+import { bookingsAhead, byClassTime, canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
 import { ALL_COACHES, coachRows, createSampleModel, type ReportFilter } from "../reportSamples";
 
 // Seed sessions and bookings are dated from the real today, so these tests are too.
@@ -112,6 +112,21 @@ describe("classes a booking can be made for", () => {
   it("leaves out classes hidden from members", () => {
     const hidden = classSessions.map((session, index) => (index === 0 ? { ...session, isVisible: false } : session));
     expect(sessionsToBook(hidden, `${addDays(today, -1)} 23:00:00`).some((session) => session.id === classSessions[0].id)).toBe(false);
+  });
+});
+
+describe("概览's 未来 7 天预约 chart", () => {
+  it("counts each day's bookings holding a seat, as 今日预约 does, and today's 签到", () => {
+    const days = bookingsAhead(reservations, today);
+    expect(days.map((day) => day.date)).toEqual(Array.from({ length: 7 }, (_, offset) => addDays(today, offset)));
+    expect(days[0]).toMatchObject({ label: "今天", bookings: reservations.filter((item) => item.date === today && item.status !== "已取消").length, signedIn: 0 });
+    expect(days.slice(1).every((day) => day.signedIn === null && day.label.startsWith("周"))).toBe(true);
+    for (const day of days) expect(day.bookings, day.date).toBe(reservations.filter((item) => item.date === day.date && holdsSeat(item.status)).length);
+  });
+
+  it("follows 签到 and cancellations in 预约管理", () => {
+    expect(bookingsAhead(twoSignedIn(), today)[0]).toMatchObject({ signedIn: 2 });
+    expect(bookingsAhead(withStatus("r1", "已取消"), today)[0].bookings).toBe(bookingsAhead(reservations, today)[0].bookings - 1);
   });
 });
 

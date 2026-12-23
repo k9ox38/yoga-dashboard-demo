@@ -384,16 +384,6 @@ export const instructors: Instructor[] = instructorSeeds.map((instructor) => ({
 
 export const ROOMS = ["A 馆", "B 馆", "C 馆", "空中阁楼"];
 
-export const weeklyBookings = [
-  { day: "周一", bookings: 64, attended: 58 },
-  { day: "周二", bookings: 72, attended: 67 },
-  { day: "周三", bookings: 81, attended: 74 },
-  { day: "周四", bookings: 78, attended: 70 },
-  { day: "周五", bookings: 90, attended: 82 },
-  { day: "周六", bookings: 112, attended: 104 },
-  { day: "周日", bookings: 95, attended: 88 },
-];
-
 export const instructorSessionBreakdown = [
   { name: "吴安雅", value: 2 },
   { name: "陈丽", value: 2 },

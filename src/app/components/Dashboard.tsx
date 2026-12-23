@@ -1,8 +1,9 @@
 import { TrendingUp, Users, CalendarCheck, DollarSign, ArrowUpRight, ArrowDownRight } from "lucide-react";
 import { useNavigate } from "react-router";
 import { useMemo } from "react";
-import { AreaChart, Area, BarChart, Bar, Cell, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
-import { weeklyBookings } from "./data";
+import { BarChart, Bar, Cell, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
+import { bookingsAhead } from "../lib/liveClasses";
+import { LiveBadge } from "./reports/ReportUi";
 import { useStore } from "../store-context";
 import { localDate } from "../lib/dates";
 import { difficultyLabel } from "../lib/difficulty";
@@ -43,6 +44,9 @@ export function Dashboard() {
     .filter((session) => session.date === todayKey && session.isVisible)
     .sort((a, b) => a.start.localeCompare(b.start));
   const todayReservations = reservations.filter((reservation) => reservation.date === todayKey && reservation.status !== "已取消");
+  // Today and the next six days from 预约管理: today's bar is the 今日预约 above.
+  const ahead = useMemo(() => bookingsAhead(reservations, todayKey), [reservations, todayKey]);
+  const aheadTotal = ahead.reduce((sum, day) => sum + day.bookings, 0);
   const activeMembers = membersWithValidCards(members, packages, todayKey);
   const recentlyActive = recentlyActiveMembers(members, todayKey);
   const atRisk = atRiskMembers(members, packages, todayKey);
@@ -91,36 +95,27 @@ export function Dashboard() {
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <div className="min-w-0 xl:col-span-2 bg-white rounded-xl border border-stone-200 p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <div className="text-stone-900">本周预约</div>
-              <div className="text-xs text-stone-500">预约数与签到数对比</div>
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-stone-900">未来 7 天预约 <LiveBadge /></div>
+              <div className="text-xs text-stone-500">取自预约管理 · 共 {aheadTotal} 人次 · 今天已签到 {ahead[0]?.signedIn ?? 0}/{ahead[0]?.bookings ?? 0}</div>
             </div>
-            <div className="flex items-center gap-3 text-xs text-stone-600">
+            <div className="flex shrink-0 items-center gap-3 whitespace-nowrap text-xs text-stone-600">
               <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-500" /> 预约</span>
               <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-teal-700" /> 签到</span>
             </div>
           </div>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={weeklyBookings}>
-                <defs key="defs">
-                  <linearGradient id="dash-g1" x1="0" y1="0" x2="0" y2="1">
-                    <stop key="s1a" offset="0%" stopColor="#10b981" stopOpacity={0.4} />
-                    <stop key="s1b" offset="100%" stopColor="#10b981" stopOpacity={0} />
-                  </linearGradient>
-                  <linearGradient id="dash-g2" x1="0" y1="0" x2="0" y2="1">
-                    <stop key="s2a" offset="0%" stopColor="#0f766e" stopOpacity={0.35} />
-                    <stop key="s2b" offset="100%" stopColor="#0f766e" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid key="grid" strokeDasharray="3 3" stroke="#f1f5f4" />
-                <XAxis key="x" dataKey="day" stroke="#94a3a0" fontSize={12} />
-                <YAxis key="y" stroke="#94a3a0" fontSize={12} />
-                <Tooltip key="tip" contentStyle={{ borderRadius: 8, border: "1px solid #e7e5e4" }} />
-                <Area key="bookings" type="monotone" dataKey="bookings" name="预约" stroke="#10b981" fill="url(#dash-g1)" strokeWidth={2} />
-                <Area key="attended" type="monotone" dataKey="attended" name="签到" stroke="#0f766e" fill="url(#dash-g2)" strokeWidth={2} />
-              </AreaChart>
+              <BarChart data={ahead} barGap={2}>
+                <CartesianGrid key="grid" strokeDasharray="3 3" stroke="#f1f5f4" vertical={false} />
+                <XAxis key="x" dataKey="label" stroke="#94a3a0" fontSize={12} tickLine={false} />
+                <YAxis key="y" stroke="#94a3a0" fontSize={12} allowDecimals={false} width={28} />
+                <Tooltip key="tip" cursor={{ fill: "#f5f5f4" }} contentStyle={{ borderRadius: 8, border: "1px solid #e7e5e4" }}
+                  labelFormatter={(_, items) => { const day = items?.[0]?.payload as { date?: string; label?: string } | undefined; return day?.date ? `${day.date.slice(5)}${day.label === "今天" ? "（今天）" : ` ${day.label}`}` : ""; }} />
+                <Bar key="bookings" dataKey="bookings" name="预约" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={28} />
+                <Bar key="signedIn" dataKey="signedIn" name="签到" fill="#0f766e" radius={[4, 4, 0, 0]} maxBarSize={28} />
+              </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
