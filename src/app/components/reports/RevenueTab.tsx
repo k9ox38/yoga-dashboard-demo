@@ -1,7 +1,8 @@
-import { AlertTriangle, ArrowLeftRight, Clock, RotateCcw } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, Clock, Receipt, RotateCcw } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { DemoOrder, DemoReconRecord } from "../../lib/demoCommerce";
 import { orderTodos, pendingRecon, type PrepaidBalance, type PrepaidMember } from "../../lib/reportMetrics";
+import { unreconciledOrders } from "../../lib/reconciliation";
 import { rangeDays } from "../../lib/reportPeriods";
 import type { DayRecognition } from "../../lib/recognition";
 import type { ChannelRow, CourseType, FinanceMonth, PeriodFigures, SalesRow } from "../../lib/reportSamples";
@@ -23,6 +24,8 @@ export type RevenueReport = {
   prepaidMonths: number | null;
   todos: ReturnType<typeof orderTodos>;
   recon: ReturnType<typeof pendingRecon>;
+  /** Paid orders with no payment matched yet: 订单管理's 未对账. */
+  unreconciled: ReturnType<typeof unreconciledOrders>;
   /** First day whose sales and refunds come from 订单管理. */
   ledgerFrom: string;
   /** Where this period's sales and refunds come from. */
@@ -99,7 +102,7 @@ export function buildRevenueReport(input: {
 
   return {
     kpis, months, sales, gross, orders, channels, prepaid, prepaidMembers, prepaidMonths: type === "全部" ? coverage(prepaid.total) : null,
-    todos: orderTodos(input.orders), recon: pendingRecon(input.reconRecords), ledgerFrom: input.ledgerFrom, source: series.now.salesSource,
+    todos: orderTodos(input.orders), recon: pendingRecon(input.reconRecords), unreconciled: unreconciledOrders(input.orders, input.reconRecords), ledgerFrom: input.ledgerFrom, source: series.now.salesSource,
     today: input.todayRecognition, csv,
   };
 }
@@ -118,7 +121,7 @@ const revenueMetrics = (ledgerFrom: string): Array<[string, string]> => [
   ["客单价", "销售额 ÷ 已支付订单数"],
 ];
 
-export function RevenueTab({ report, onNavigate }: { report: RevenueReport; onNavigate: (path: string) => void }) {
+export function RevenueTab({ report, onNavigate }: { report: RevenueReport; onNavigate: (path: string, options?: { state?: unknown }) => void }) {
   return (
     <div className="space-y-5">
       <KpiGrid kpis={report.kpis} />
@@ -305,15 +308,17 @@ function ProductSales({ report, onPackages }: { report: RevenueReport; onPackage
   );
 }
 
-type Todo = { icon: typeof Clock; tone: string; title: string; detail: string; action: string; path: string };
+type Todo = { icon: typeof Clock; tone: string; title: string; detail: string; action: string; path: string; state?: unknown };
 
-function FinanceTodos({ report, onNavigate }: { report: RevenueReport; onNavigate: (path: string) => void }) {
-  const { todos, recon } = report;
+function FinanceTodos({ report, onNavigate }: { report: RevenueReport; onNavigate: (path: string, options?: { state?: unknown }) => void }) {
+  const { todos, recon, unreconciled } = report;
   const items: Todo[] = [];
   if (todos.pending.count) items.push({ icon: Clock, tone: "bg-sky-50 text-sky-700", title: `${todos.pending.count} 笔订单待支付`, detail: `合计 ${yuan(todos.pending.amount)} · 超时未付会自动关闭`, action: "去跟进", path: "/orders" });
   if (todos.refunding.count) items.push({ icon: RotateCcw, tone: "bg-rose-50 text-rose-700", title: `${todos.refunding.count} 笔退款处理中`, detail: `退款金额 ${yuan(todos.refunding.amount)}`, action: "去处理", path: "/orders" });
   if (todos.failed.count) items.push({ icon: AlertTriangle, tone: "bg-rose-50 text-rose-700", title: `${todos.failed.count} 笔订单支付失败`, detail: `涉及 ${yuan(todos.failed.amount)} · 可联系会员重新下单`, action: "查看", path: "/orders" });
   if (recon.count) items.push({ icon: ArrowLeftRight, tone: "bg-amber-50 text-amber-700", title: `${recon.count} 笔渠道流水待对账`, detail: `未匹配 ${recon.unmatched} · 金额不符 ${recon.mismatched} · 合计 ${yuan(recon.amount)}`, action: "去对账", path: "/reconciliation" });
+  // The other side of 对账: orders whose money came in but no payment is matched to them yet.
+  if (unreconciled.count) items.push({ icon: Receipt, tone: "bg-orange-50 text-orange-700", title: `${unreconciled.count} 笔已收款订单未对账`, detail: `${unreconciled.byChannel.map(([channel, count]) => `${channel} ${count}`).join(" · ")} · 合计 ${yuan(unreconciled.amount)}`, action: "去核对", path: "/orders", state: { recon: "未对账" } });
   return (
     <section className={`${cardClass} overflow-hidden`}>
       <CardHeader title="财务待办" subtitle="来自订单管理与对账管理的当前状态" />
@@ -323,7 +328,7 @@ function FinanceTodos({ report, onNavigate }: { report: RevenueReport; onNavigat
           <div key={item.title} className="flex items-center gap-3 border-t border-stone-100 px-5 py-3 first:border-0">
             <span className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${item.tone}`}><Icon className="size-4" aria-hidden /></span>
             <div className="min-w-0 flex-1"><div className="text-[13px] font-medium leading-5">{item.title}</div><div className="mt-0.5 text-xs text-stone-500">{item.detail}</div></div>
-            <button onClick={() => onNavigate(item.path)} className="inline-flex min-h-11 shrink-0 items-center text-xs font-medium text-emerald-700 hover:text-emerald-900">{item.action}</button>
+            <button onClick={() => onNavigate(item.path, item.state ? { state: item.state } : undefined)} className="inline-flex min-h-11 shrink-0 items-center text-xs font-medium text-emerald-700 hover:text-emerald-900">{item.action}</button>
           </div>
         );
       })}

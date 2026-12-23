@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildDemoOrders, buildDemoReconRecords, demoOrders, demoReconRecords, type DemoOrder, type DemoReconRecord } from "../demoCommerce";
-import { RECON_CHANNEL, autoMatch, claimedOrders, insertByTime, matchTo, matchWarnings, orderReconStatus, possibleDuplicates, reconLink, recordPayment, unmatchRecord } from "../reconciliation";
+import { RECON_CHANNEL, autoMatch, claimedOrders, insertByTime, matchTo, matchWarnings, orderReconStatus, possibleDuplicates, reconLink, recordPayment, unmatchRecord, unreconciledOrders } from "../reconciliation";
 
 const order = (orderNo: string, payChannel: DemoOrder["payChannel"], actualAmount: number, paidAt: string, status: DemoOrder["status"] = "已支付") =>
   ({ ...demoOrders[0], id: orderNo, orderNo, payChannel, actualAmount, paidAt, createdAt: paidAt, status }) as DemoOrder;
@@ -223,5 +223,23 @@ describe("去对账管理 from an order", () => {
   it("finds 林晓's sample payment on her order's channel and day", () => {
     const link = reconLink(demoOrders.find((item) => item.id === "o01")!, demoReconRecords);
     expect(demoReconRecords.filter((record) => record.channel === link.channel && record.tradeTime.startsWith(link.day!)).map((record) => record.channelTradeNo)).toContain("4200002234567890");
+  });
+});
+
+describe("数据报表's 未对账 orders", () => {
+  it("counts the same orders as 订单管理's 未对账 filter, with their total and channels", () => {
+    const open = demoOrders.filter((item) => orderReconStatus(item, demoReconRecords).status === "未对账");
+    const result = unreconciledOrders(demoOrders, demoReconRecords);
+    expect(result.count).toBe(open.length);
+    expect(result.amount).toBe(open.reduce((sum, item) => sum + item.actualAmount, 0));
+    expect(result.byChannel.reduce((sum, [, count]) => sum + count, 0)).toBe(open.length);
+    expect(result.byChannel.every(([, count]) => count > 0)).toBe(true);
+  });
+
+  it("drops an order once a payment is matched to it, 金额不符 included", () => {
+    const orders = [order("B-1", "银行卡", 3200, "2026-11-18 09:18:00"), order("C-1", "现金", 3150, "2026-11-15 17:52:00"), order("U-1", "银行卡", 1800, "2026-12-16 16:05:00", "待支付")];
+    expect(unreconciledOrders(orders, [])).toEqual({ count: 2, amount: 6350, byChannel: [["银行卡", 1], ["现金", 1]] });
+    const short = payment("s", "现金", 3100, "2026-11-15 18:00:00", { orderNo: "C-1", status: "金额不符" });
+    expect(unreconciledOrders(orders, [short])).toEqual({ count: 1, amount: 3200, byChannel: [["银行卡", 1]] });
   });
 });

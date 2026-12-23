@@ -149,3 +149,16 @@ export function reconLink(order: Pick<DemoOrder, "orderNo" | "payChannel" | "pai
   if (record) return { orderNo: order.orderNo, recordId: record.id };
   return { orderNo: order.orderNo, channel: RECON_CHANNEL[order.payChannel], day: (order.paidAt ?? order.createdAt).slice(0, 10) };
 }
+
+/**
+ * Paid orders no payment stands for yet: the same orders 订单管理's 对账 filter calls 未对账, with
+ * what they add up to and how they were paid (WeChat ones are matched in 对账管理; bank and cash
+ * ones are entered with 登记收款).
+ */
+export function unreconciledOrders(orders: DemoOrder[], records: DemoReconRecord[]) {
+  const open = orders.filter((order) => orderReconStatus(order, records).status === "未对账");
+  const byChannel = (["微信支付", "银行卡", "现金", "其他"] as PayChannel[])
+    .map((channel) => [channel, open.filter((order) => order.payChannel === channel).length] as const)
+    .filter(([, count]) => count > 0);
+  return { count: open.length, amount: open.reduce((sum, order) => sum + order.actualAmount, 0), byChannel };
+}

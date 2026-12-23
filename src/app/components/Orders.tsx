@@ -69,10 +69,12 @@ export function Orders() {
     setModal({ kind: "none" });
   };
 
-  // Another page (a member's 购卡记录) can open an order's detail by passing its id.
+  // Another page can open an order's detail (a member's 购卡记录, by its id) or the list filtered by 对账 status.
   useEffect(() => {
-    const orderId = (location.state as { orderId?: string } | null)?.orderId;
-    if (orderId) setSelectedId(orderId);
+    const state = location.state as { orderId?: string; recon?: OrderRecon["status"] } | null;
+    if (state?.orderId) setSelectedId(state.orderId);
+    // 数据报表's 财务待办 opens the list filtered to one 对账 status.
+    if (state?.recon) { setFRecon(state.recon); setFStatus(""); setFChannel(""); setSearch(""); setDateFrom(""); setDateTo(""); }
   }, [location.key, location.state]);
 
   // Each order's 对账 status, from the same records as 对账管理.
