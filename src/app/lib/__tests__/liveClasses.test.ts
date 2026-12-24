@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, instructors, packageProducts, reservations, type ClassSession, type Reservation } from "../../components/data";
 import { addDays, localDate } from "../dates";
 import { bookingsAfterMove, bookingsAhead, byClassTime, checkInProgress, classCancellation, classMoved, coachUpcomingClasses, endedWithWaiting, waitingBookings, canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
-import { ALL_COACHES, coachRows, createSampleModel, type ReportFilter } from "../reportSamples";
+import { ALL_COACHES, coachRows, createSampleModel, sampleCoachName, type ReportFilter } from "../reportSamples";
 
 // Seed sessions and bookings are dated from the real today, so these tests are too.
 const today = localDate();
@@ -327,5 +327,21 @@ describe("a coach's upcoming classes (停用 waits for them)", () => {
     expect(coachUpcomingClasses("陈丽", classSessions, noon).some((item) => item.id === "s2")).toBe(false);
     expect(coachUpcomingClasses("陈丽", classSessions, at("09:00")).some((item) => item.id === "s2")).toBe(true);
     expect(coachUpcomingClasses("苏菲娅", classSessions, noon)).toEqual([]);
+  });
+});
+
+describe("renaming a coach", () => {
+  it("keeps their classes and sample history under the new name, with the same numbers", () => {
+    const renamedSessions = classSessions.map((item) => item.instructor === "吴安雅" ? { ...item, instructor: "吴老师" } : item);
+    const renamedCoaches = instructors.map((item) => item.name === "吴安雅" ? { ...item, name: "吴老师" } : item);
+    const period = { start: addDays(today, -27), end: addDays(today, 6) };
+    const rows = (sessions: ClassSession[], coaches: typeof instructors) => coachRows(
+      createSampleModel({ templates: classTemplates, sessions, packages: packageProducts, today, coachName: sampleCoachName(coaches) }).figures(period), coaches,
+    ).map((row) => [row.name, row.sessions, row.groupSessions, row.privateSessions, row.attended]);
+    const before = rows(classSessions, instructors);
+    const after = rows(renamedSessions, renamedCoaches);
+    expect(after.map((row) => row[0])).toContain("吴老师");
+    expect(after.map((row) => row[0])).not.toContain("吴安雅");
+    expect(after.map(([name, ...rest]) => [name === "吴老师" ? "吴安雅" : name, ...rest])).toEqual(before);
   });
 });

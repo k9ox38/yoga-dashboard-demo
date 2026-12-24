@@ -18,11 +18,7 @@ import {
 import { COMPARE_MODES, monthRanges, reportWindow, weekRanges, type CompareMode } from "../lib/reportPeriods";
 import { recognitionOn } from "../lib/recognition";
 import { classStatus, classesOn } from "../lib/liveClasses";
-import {
-  ALL_COACHES, COURSE_TYPES, SAMPLE_COHORTS, SAMPLE_FUNNEL, SAMPLE_VISIT_SHARES, courseRows, createSampleModel,
-  financeMonth, ledgerStart, reservationsInFilter, sessionsInFilter, splitByShare, type CourseType, type FinanceMonth,
-  type PeriodFigures, type ReportFilter,
-} from "../lib/reportSamples";
+import { ALL_COACHES, COURSE_TYPES, SAMPLE_COHORTS, SAMPLE_FUNNEL, SAMPLE_VISIT_SHARES, courseRows, createSampleModel, financeMonth, ledgerStart, reservationsInFilter, sessionsInFilter, splitByShare, type CourseType, type FinanceMonth, type PeriodFigures, type ReportFilter, sampleCoachName } from "../lib/reportSamples";
 import { SelectMenu } from "./SelectMenu";
 import { CourseTable, Heatmap } from "./reports/CourseViews";
 import { CoursesTab, buildCoursesReport, type WeekRow } from "./reports/CoursesTab";
@@ -85,8 +81,9 @@ export function Reports() {
       liveFrom: today,
       recognition: (day) => recognitionOn(day, recognitionSource),
       classes: (day) => classesOn(day, nowStamp, { sessions, templates, reservations }),
+      coachName: sampleCoachName(instructors),
     });
-  }, [templates, sessions, packages, today, nowStamp, orders, ledgerFrom, members, reservations]);
+  }, [templates, sessions, packages, today, nowStamp, orders, ledgerFrom, members, reservations, instructors]);
 
   const data = useMemo(() => {
     const series: PeriodSeries = {

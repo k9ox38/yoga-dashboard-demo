@@ -41,8 +41,14 @@ export const SAMPLE_SLOTS: Array<{ time: string; classId: string; values: Array<
 ];
 /** Usual attendance rate (出勤 ÷ 出勤 + 缺席) per course, in %. */
 const COURSE_ATTENDANCE: Record<string, number> = { t1: 94, t2: 92, t3: 95, t4: 90, t6: 88, t7: 93, t8: 96 };
-/** Private sessions taught (消课) per 30 days, by coach. */
+/** Private sessions taught (消课) per 30 days, by coach. Keyed by the seed name, which also seeds the numbers. */
 export const SAMPLE_PRIVATE_BY_COACH: Record<string, number> = { 吴安雅: 15, 陈丽: 11 };
+/** The seed coaches behind SAMPLE_PRIVATE_BY_COACH, so a renamed coach keeps their sample history. */
+export const SAMPLE_COACH_IDS: Record<string, string> = { 吴安雅: "i1", 陈丽: "i2" };
+
+/** A sample coach's name today: whatever their record (by id) is called now, else the seed name. */
+export const sampleCoachName = (instructors: Array<{ id: string; name: string }>) => (seedName: string) =>
+  instructors.find((item) => item.id === SAMPLE_COACH_IDS[seedName])?.name ?? seedName;
 /** Paid orders per 30 days, by package id. */
 const SALES_PER_MONTH: Record<string, number> = { p6: 2.7, p4: 6, p5: 2, p3: 1, p2: 1 };
 /** Refunds per 30 days; each one refunds a 月卡. */
@@ -211,6 +217,8 @@ export type SampleContext = {
   recognition?: (day: string) => DayRecognition;
   /** Classes held from `liveFrom` on come from `classes` (排课 and 预约管理) instead of the slots. */
   classes?: (day: string) => DayClasses;
+  /** The current name of a sample coach (see sampleCoachName), so renaming a coach keeps their history. */
+  coachName?: (seedName: string) => string;
 };
 
 export type SlotRow = {
@@ -323,6 +331,7 @@ export type SampleModel = {
 
 export function createSampleModel(context: SampleContext): SampleModel {
   const { templates, sessions, packages, today } = context;
+  const coachName = context.coachName ?? ((name: string) => name);
   const slots: SlotMeta[] = SAMPLE_SLOTS.flatMap((slot) => {
     const template = templates.find((item) => item.id === slot.classId);
     if (!template) return [];
@@ -423,7 +432,7 @@ export function createSampleModel(context: SampleContext): SampleModel {
     const dayOfMonth = Number(day.slice(8, 10));
     const onDay = (placed: number[] | undefined) => (placed ?? []).filter((value) => value === dayOfMonth).length;
     const privateSessions = Object.entries(SAMPLE_PRIVATE_BY_COACH).map(([coach, perMonth]) => ({
-      coach,
+      coach: coachName(coach),
       sessions: whole((perMonth / 30) * act, `${day}|${coach}|p`),
       absent: onDay(plan.privateAbsent[coach]),
       cancelled: onDay(plan.privateCancelled[coach]),
@@ -465,7 +474,7 @@ export function createSampleModel(context: SampleContext): SampleModel {
       .filter((slot) => slot.index < slots.length || liveSlots.has(slot.index))
       .filter((slot) => filter.type !== "私教" && coachOk(slot.coach));
     const scoped = new Set(inScope.map((slot) => slot.index));
-    const privateCoaches = Object.keys(SAMPLE_PRIVATE_BY_COACH).filter((name) => filter.type !== "小班课" && coachOk(name));
+    const privateCoaches = Object.keys(SAMPLE_PRIVATE_BY_COACH).map(coachName).filter((name) => filter.type !== "小班课" && coachOk(name));
     const showGroupSales = filter.type !== "私教";
     const showPrivateSales = filter.type !== "小班课";
 

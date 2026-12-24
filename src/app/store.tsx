@@ -362,11 +362,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const before = instructors.find((x) => x.id === i.id);
       // 停用 waits until the coach's upcoming classes are reassigned or cancelled.
       if (before?.status === "启用" && i.status === "禁用" && coachUpcomingClasses(before.name, sessions, localDateTime()).length) return { ok: false as const };
+      // Classes name their coach, so two coaches can't share a name, and a rename carries their classes with it.
+      if (instructors.some((x) => x.id !== i.id && x.name === i.name)) return { ok: false as const };
+      const renamed = before && before.name !== i.name ? sessions.filter((session) => session.instructor === before.name).length : 0;
+      if (renamed && before) setSessions((prev) => prev.map((session) => session.instructor === before.name ? { ...session, instructor: i.name } : session));
       setInstructors((prev) => prev.some((x) => x.id === i.id)
         ? prev.map((x) => x.id === i.id ? { ...i, activities: [createInstructorActivity("编辑教练资料"), ...x.activities] } : x)
         : [...prev, { ...i, activities: [createInstructorActivity("新增教练档案"), ...i.activities] }]);
       if (!before) audit("创建", "教练", i.id, `新增教练「${i.name}」`, { after: { name: i.name, phone: i.phone, status: i.status } });
-      else audit("更新", "教练", i.id, `编辑教练资料「${i.name}」`, changedFields(before, i, { name: "name", phone: "phone", bio: "bio", status: "status" }));
+      else audit("更新", "教练", i.id, `编辑教练资料「${i.name}」${renamed ? `，其 ${renamed} 节排课已改为新姓名` : ""}`, changedFields(before, i, { name: "name", phone: "phone", bio: "bio", status: "status" }));
       return { ok: true as const };
     },
     deleteInstructor: (id) => {

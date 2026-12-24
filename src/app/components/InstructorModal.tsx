@@ -35,7 +35,7 @@ export function InstructorModal({ open, mode, initial, onClose, onSubmit, onDele
   const [values, setValues] = useState<Instructor>(empty);
   const [errors, setErrors] = useState<Record<string, string>>({});
   // A coach with classes that haven't started can't be switched to 禁用 or deleted yet.
-  const { sessions } = useStore();
+  const { sessions, instructors } = useStore();
   const pending = initial ? coachUpcomingClasses(initial.name, sessions, localDateTime()) : [];
   const stopping = mode === "edit" && initial?.status === "启用" && values.status === "禁用";
   const [customInput, setCustomInput] = useState("");
@@ -75,6 +75,7 @@ export function InstructorModal({ open, mode, initial, onClose, onSubmit, onDele
     if (!values.name.trim())  e.name  = "请输入姓名";
     if (!values.phone.trim()) e.phone = "请输入手机号";
     if (stopping && pending.length) e.status = `还有 ${pending.length} 节未开始的排课，请先在排课中改派或取消，再停用`;
+    if (values.name.trim() && instructors.some((other) => other.id !== values.id && other.name === values.name.trim())) e.name = "已有同名教练，请用其他姓名区分";
     setErrors(e);
     if (Object.keys(e).length > 0) return;
     onSubmit({ ...values, id: values.id || `i_${Date.now()}` });
