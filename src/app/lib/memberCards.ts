@@ -329,6 +329,25 @@ export function bookingPackName(booking: Pick<Reservation, "benefit" | "cardId">
   return packages.find((item) => item.id === card?.packageId)?.name;
 }
 
+/**
+ * What a booking's 权益 came to, as 预约管理, 会员详情 and 排课's roster show it. A 扣次 booking
+ * holds 1 次 until 签到 uses it, or 缺席 does under 预约即扣; 取消 and an uncharged 缺席 give it
+ * back. A pass booking is used by its 签到.
+ */
+export function bookingOutcome(booking: Pick<Reservation, "benefit" | "status" | "noShowCharged">): string {
+  if (booking.benefit === "扣次 1 次") {
+    if (booking.status === "已确认") return "冻结 1 次";
+    if (booking.status === "已签到") return "已扣 1 次";
+    if (booking.status === "未到" && booking.noShowCharged) return "已扣 1 次（缺席）";
+    return "已退回 1 次";
+  }
+  if (booking.benefit === "月卡权益") {
+    if (booking.status === "已确认") return "月卡权益";
+    return booking.status === "已签到" ? "月卡权益 · 已使用" : "月卡权益 · 未使用";
+  }
+  return "无";
+}
+
 type Hold = "reserved" | "used" | "released";
 const holdOf = (status: Reservation["status"] | null, noShowCharged = false): Hold =>
   status === "已确认" ? "reserved" : status === "已签到" || (status === "未到" && noShowCharged) ? "used" : "released";

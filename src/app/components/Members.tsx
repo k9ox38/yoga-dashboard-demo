@@ -22,7 +22,7 @@ import { Textarea } from "./ui/textarea";
 import type { ClassSession, ClassTemplate, Member, Reservation } from "./data";
 import { localDate, localDateTime, localMinute } from "../lib/dates";
 import { computeMonthlyStatus, privateStatus } from "../lib/cardStatus";
-import { bookingPackName, openGroupPacks, type BookingEligibility } from "../lib/memberCards";
+import { bookingOutcome, bookingPackName, openGroupPacks, type BookingEligibility } from "../lib/memberCards";
 import { FIRST_CLASS_NUDGE_DAYS, awaitingFirstClass, firstClassWhen, type AwaitingMember } from "../lib/reportMetrics";
 import { sessionsToBook } from "../lib/liveClasses";
 import { cutoffWarning, memberViolations, pastCutoff, privateChargeText, violationText } from "../lib/studioRules";
@@ -360,7 +360,7 @@ export function Members() {
         course: `${reservation.className} / ${session?.instructor ?? "待定老师"}`,
         time: `${reservation.date.slice(5, 7)}月${reservation.date.slice(8, 10)}日 ${reservation.time}${session?.end ? ` – ${session.end}` : ""}`,
         status: statusMap[reservation.status],
-        benefit: reservation.status === "已取消" ? "无" : [reservation.benefit, bookingPackName(reservation, selectedMember, packages)].filter(Boolean).join(" · "),
+        benefit: [bookingOutcome(reservation), bookingPackName(reservation, selectedMember, packages)].filter(Boolean).join(" · "),
         detail: `预约时间：${reservation.bookedAt}；场地：${session?.room ?? "待定"}；当前状态：${statusMap[reservation.status]}${reservation.status === "已取消" && reservation.lateCancel ? `（迟取消：${reservation.lateCancel}取消，记违约）` : ""}${reservation.noShowCharged ? "（预约即扣，已扣 1 次）" : ""}。`,
         ...(reservation.status === "已取消" && reservation.lateCancel ? { late: reservation.lateCancel } : {}),
         ...(reservation.noShowCharged ? { charged: true } : {}),

@@ -4,7 +4,7 @@ import { demoOrders } from "../demoCommerce";
 import { isMonthlyBookable, privateStatus } from "../cardStatus";
 import { addDays, daysBetween, localDate } from "../dates";
 import { atRiskMembers, prepaidBalance, prepaidByMember, recentlyActiveMembers } from "../reportMetrics";
-import { alreadyBooked, applyBookingStatus, bookingEligibility, canBookClass, cardForOrder, chargeForBooking, grantCard, groupPackFor, lastClassDate, passActivationText, refundCard, withOrderCards, withPassActivation } from "../memberCards";
+import { alreadyBooked, applyBookingStatus, bookingEligibility, bookingOutcome, canBookClass, cardForOrder, chargeForBooking, grantCard, groupPackFor, lastClassDate, passActivationText, refundCard, withOrderCards, withPassActivation } from "../memberCards";
 import { recognitionOn } from "../recognition";
 
 // Seed members are dated from the real today, so these tests are too.
@@ -486,5 +486,16 @@ describe("a pass runs validDays days, counting its first (rule A)", () => {
       }
     }
     expect(passes(seeded.find((who) => who.name === "王蕾")!).map((card) => card.expireAt)).toEqual([addDays(today, 10), addDays(today, 40)]);
+  });
+});
+
+describe("权益处理: what a booking's 权益 came to", () => {
+  it("follows the 次 through each status, and a pass through its 签到", () => {
+    const pack = (status: "已确认" | "已签到" | "未到" | "已取消", noShowCharged?: boolean) => bookingOutcome({ benefit: "扣次 1 次", status, noShowCharged });
+    expect([pack("已确认"), pack("已签到"), pack("未到"), pack("未到", true), pack("已取消")])
+      .toEqual(["冻结 1 次", "已扣 1 次", "已退回 1 次", "已扣 1 次（缺席）", "已退回 1 次"]);
+    const pass = (status: "已确认" | "已签到" | "未到" | "已取消") => bookingOutcome({ benefit: "月卡权益", status });
+    expect([pass("已确认"), pass("已签到"), pass("未到"), pass("已取消")]).toEqual(["月卡权益", "月卡权益 · 已使用", "月卡权益 · 未使用", "月卡权益 · 未使用"]);
+    expect(bookingOutcome({ benefit: "无", status: "已取消" })).toBe("无");
   });
 });

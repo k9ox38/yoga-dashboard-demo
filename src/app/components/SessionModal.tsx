@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { X, Trash2, Eye, EyeOff, Users, Plus, Search, CheckCircle2 } from "lucide-react";
 import type { ClassSession, ClassTemplate, Instructor, Member, PackageProduct, Reservation } from "./data";
 import { ROOMS } from "./data";
-import { alreadyBooked, bookingPackName, type BookingEligibility } from "../lib/memberCards";
+import { alreadyBooked, bookingOutcome, bookingPackName, type BookingEligibility } from "../lib/memberCards";
 import { useStore } from "../store-context";
 import { MemberCardDrawer } from "./MemberCardDrawer";
 import { DateField } from "./DatePicker";
@@ -500,7 +500,7 @@ function ProxyBookingModal({ open, onClose, onConfirm, availableMembers, getElig
 function rosterBenefit(row: Reservation & { memberInfo?: Member }, packages: PackageProduct[]): string {
   if (row.status === "已取消" || row.benefit === "无") return `${row.memberInfo?.monthlyStatus ?? ""}${row.memberInfo?.privateRemaining ? ` · 私教 ${row.memberInfo.privateRemaining} 次` : ""}`;
   const pack = bookingPackName(row, row.memberInfo, packages);
-  return pack ? `扣次 · ${pack}` : row.benefit;
+  return [bookingOutcome(row), pack].filter(Boolean).join(" · ");
 }
 
 /* ─── Student List ─── */
