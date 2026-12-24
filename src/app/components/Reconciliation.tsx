@@ -3,8 +3,8 @@ import { useLocation, useNavigate } from "react-router";
 import { useStore } from "../store-context";
 import { RefreshCw, Upload, Download, Zap, X, Eraser, Eye, Link2, Unlink, FileText } from "lucide-react";
 import { downloadCsv } from "../lib/csv";
-import { ordersRefFromDemo, type DemoOrder, type DemoReconRecord } from "../lib/demoCommerce";
-import { autoMatch as matchAutomatically, claimedOrders, isRefund, matchTo, matchWarnings, statementCsvRows, unmatchRecord, type ReconLink } from "../lib/reconciliation";
+import { demoReconRecords, ordersRefFromDemo, type DemoOrder, type DemoReconRecord } from "../lib/demoCommerce";
+import { autoMatch as matchAutomatically, claimedOrders, isRefund, matchTo, matchWarnings, reconChanges, statementCsvRows, unmatchRecord, type ReconLink } from "../lib/reconciliation";
 import { localDateTime } from "../lib/dates";
 import { DateRangePicker } from "./DatePicker";
 import { SelectMenu } from "./SelectMenu";
@@ -22,7 +22,8 @@ type ModalState =
   | { kind: "import" }
   | { kind: "detail";        record: ReconRecord }
   | { kind: "manual_match";  record: ReconRecord }
-  | { kind: "unmatch";       record: ReconRecord };
+  | { kind: "unmatch";       record: ReconRecord }
+  | { kind: "reset" };
 
 /* ─── Style maps ─────────────────────────────────── */
 
@@ -72,6 +73,20 @@ export function Reconciliation() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo,   setDateTo]   = useState("");
   const [autoMsg,  setAutoMsg]  = useState("");
+  // 恢复演示数据 puts the sample statement back; it says what it will undo, and is logged.
+  const changes = reconChanges(records, demoReconRecords);
+  const changeParts = [
+    changes.added ? `移除新增流水 ${changes.added} 笔` : "",
+    changes.rematched ? `${changes.rematched} 笔流水的匹配恢复原状` : "",
+    changes.removed ? `找回 ${changes.removed} 笔流水` : "",
+  ].filter(Boolean);
+  const doReset = () => {
+    resetReconRecords();
+    recordAudit({ actionType: "更新", objectType: "对账", objectId: "演示数据", description: `恢复对账演示数据：${changeParts.join("，")}` });
+    setModal({ kind: "none" });
+    setAutoMsg(`已恢复演示数据：${changeParts.join("，")}`);
+    setTimeout(() => setAutoMsg(""), 3500);
+  };
   // Opened from an order in 订单管理 (去对账管理 / 查看流水): its payment, or the payments where its money most likely is.
   const location = useLocation();
   const navigate = useNavigate();
@@ -220,9 +235,10 @@ export function Reconciliation() {
           className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm flex items-center gap-1.5">
           <Upload className="w-3.5 h-3.5" /> 导入对账单
         </button>
-        <button onClick={resetReconRecords}
-          className="h-9 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-500 flex items-center gap-1.5">
-          <RefreshCw className="w-3.5 h-3.5" />
+        <button onClick={() => setModal({ kind: "reset" })} disabled={!changes.total}
+          title={changes.total ? "撤销本次在对账管理中的改动，恢复为演示初始流水" : "对账数据与演示初始数据一致，无需恢复"}
+          className="h-9 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-600 flex items-center gap-1.5 whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50">
+          <RefreshCw className="w-3.5 h-3.5" /> 恢复演示数据
         </button>
       </div>
 
@@ -307,6 +323,25 @@ export function Reconciliation() {
       </div>
 
       {/* Modals */}
+      {modal.kind === "reset"        && (
+        <Modal title="恢复演示数据" subtitle="对账管理" onClose={() => setModal({ kind: "none" })}>
+          <div className="p-6 space-y-4 text-sm text-stone-700">
+            <div>将撤销本次在对账管理中的改动，流水恢复为演示初始数据：</div>
+            <ul className="rounded-lg border border-stone-200 divide-y divide-stone-100">
+              {changes.added > 0 && <li className="px-4 py-3">移除新增流水 {changes.added} 笔<span className="text-xs text-stone-500">（导入的对账单、登记收款、登记退款）</span></li>}
+              {changes.rematched > 0 && <li className="px-4 py-3">{changes.rematched} 笔流水的匹配恢复原状<span className="text-xs text-stone-500">（自动匹配、手动匹配、取消匹配）</span></li>}
+              {changes.removed > 0 && <li className="px-4 py-3">找回 {changes.removed} 笔流水</li>}
+            </ul>
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800">
+              订单本身不变：本次确认支付或退款的订单，如没有对应流水，会重新显示为「未对账」。此操作将记入审计日志，且无法撤回。
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-stone-200 bg-stone-50 rounded-b-2xl shrink-0">
+            <button onClick={() => setModal({ kind: "none" })} className="h-9 px-4 rounded-lg border border-stone-200 hover:bg-white text-sm">返回</button>
+            <button onClick={doReset} className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm">确认恢复</button>
+          </div>
+        </Modal>
+      )}
       {modal.kind === "import"       && <ImportModal onClose={() => setModal({ kind: "none" })} onSubmit={doImport} />}
       {modal.kind === "detail"       && <DetailModal record={modal.record} onClose={() => setModal({ kind: "none" })} onMatchClick={() => setModal({ kind: "manual_match", record: modal.record })} onUnmatchClick={() => setModal({ kind: "unmatch", record: modal.record })} />}
       {modal.kind === "unmatch"      && <UnmatchModal record={modal.record} order={orders.find((o) => o.orderNo === modal.record.matchedOrderNo)} onClose={() => setModal({ kind: "detail", record: modal.record })} onSubmit={(reason) => doUnmatch(modal.record, reason)} />}

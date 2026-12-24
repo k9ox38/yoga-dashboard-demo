@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildDemoOrders, buildDemoReconRecords, demoOrders, demoReconRecords, type DemoOrder, type DemoReconRecord } from "../demoCommerce";
-import { RECON_CHANNEL, autoMatch, claimedOrders, confirmRefundLine, isRefund, orderReconOverall, refundRecon, wechatRefundNo, insertByTime, matchTo, matchWarnings, orderReconStatus, payConfirmNote, possibleDuplicates, reconLink, recordPayment, statementCsvRows, unmatchRecord, unreconciledOrders } from "../reconciliation";
+import { RECON_CHANNEL, autoMatch, claimedOrders, confirmRefundLine, isRefund, orderReconOverall, refundRecon, wechatRefundNo, insertByTime, matchTo, matchWarnings, orderReconStatus, payConfirmNote, possibleDuplicates, reconLink, recordPayment, statementCsvRows, unmatchRecord, unreconciledOrders, reconChanges } from "../reconciliation";
 
 const order = (orderNo: string, payChannel: DemoOrder["payChannel"], actualAmount: number, paidAt: string, status: DemoOrder["status"] = "已支付") =>
   ({ ...demoOrders[0], id: orderNo, orderNo, payChannel, actualAmount, paidAt, createdAt: paidAt, status }) as DemoOrder;
@@ -346,5 +346,22 @@ describe("导出对账单", () => {
       ["退款", "微信支付", "T-out", "-680.00", "CNY", "2026-12-09 16:42:18", "已匹配", "O-1", "吴桐", "5 节体验包", "-680.00", "0.00"],
       ["收款", "现金", "T-loose", "2200.00", "CNY", "2026-12-22 14:00:00", "未匹配", "", "", "", "", ""],
     ]);
+  });
+});
+
+describe("恢复演示数据", () => {
+  it("counts what 对账 changed since the sample statement: added lines, and lines whose match changed", () => {
+    const initial = [payment("a", "微信支付", 680, "2026-12-01 10:00:00", { orderNo: "O-1" }), payment("b", "银行", 3200, "2026-12-02 10:00:00"), payment("c", "现金", 500, "2026-12-03 10:00:00")];
+    expect(reconChanges(initial, initial)).toEqual({ added: 0, rematched: 0, removed: 0, total: 0 });
+    const now = [
+      { ...initial[0], matchStatus: "未匹配" as const, matchedOrderNo: undefined, rejectedOrderNos: ["O-1"] }, // 取消匹配
+      { ...initial[1], matchStatus: "已匹配" as const, matchedOrderNo: "O-2" }, // 匹配
+      initial[2],
+      payment("d", "现金", 680, "2026-12-24 10:00:00", { orderNo: "O-3" }), // 登记收款
+    ];
+    expect(reconChanges(now, initial)).toEqual({ added: 1, rematched: 2, removed: 0, total: 3 });
+    // A pair that was un-matched and then matched again by hand still differs from the sample (自动匹配 now skips it).
+    expect(reconChanges([{ ...initial[0], rejectedOrderNos: ["O-9"] }, initial[1], initial[2]], initial).rematched).toBe(1);
+    expect(reconChanges(demoReconRecords, demoReconRecords).total).toBe(0);
   });
 });

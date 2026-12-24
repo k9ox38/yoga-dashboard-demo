@@ -295,3 +295,20 @@ export function statementCsvRows(records: DemoReconRecord[], orders: DemoOrder[]
     }),
   ];
 }
+
+/**
+ * What has been done to 对账 since `initial` (the sample statement): lines added (imported,
+ * 登记收款, refunds registered) and lines whose match changed (自动 / 手动匹配, 取消匹配).
+ * 恢复演示数据 undoes exactly these.
+ */
+export function reconChanges(current: DemoReconRecord[], initial: DemoReconRecord[]) {
+  const before = new Map(initial.map((record) => [record.id, record]));
+  const added = current.filter((record) => !before.has(record.id)).length;
+  const rematched = current.filter((record) => {
+    const was = before.get(record.id);
+    return !!was && (was.matchStatus !== record.matchStatus || was.matchedOrderNo !== record.matchedOrderNo
+      || (was.rejectedOrderNos ?? []).join() !== (record.rejectedOrderNos ?? []).join());
+  }).length;
+  const removed = initial.filter((record) => !current.some((item) => item.id === record.id)).length;
+  return { added, rematched, removed, total: added + rematched + removed };
+}
