@@ -158,3 +158,38 @@ describe("adjusting a 小班课时包's count", () => {
     expect(classifyActivity(entries[0].reason)).toEqual(["更新", "卡包"]);
   });
 });
+
+describe("two packs of the same product", () => {
+  const md = (day: string) => day.slice(5, 10);
+
+  it("names each 私教 pack by its purchase date, with its own 可用 and then the member's 私教合计", () => {
+    const start = who("周宁");
+    const old = start.cards.find((card) => pkg(card.packageId).scope === "private" && !card.refunded)!;
+    const product = pkg(old.packageId);
+    const two = grantCard(start, product, opts);
+    const fresh = two.cards.find((card) => card.packageId === old.packageId && card.id !== old.id)!;
+    expect(benefitChanges(start, two, packageProducts, note).map(line)).toEqual([
+      [`${product.name}（${md(today)} 购）`, "+10 次", `可用 10 次 · 私教合计 可用 ${start.privateRemaining + 10} 次 · 冻结 ${start.frozen} 次`],
+    ]);
+    // Taking one off the older pack names that one, with what it has left.
+    const adjusted = { ...two, privateRemaining: two.privateRemaining - 1, cards: two.cards.map((card) => card.id === old.id ? { ...card, remainingSessions: (card.remainingSessions ?? 0) - 1 } : card) };
+    expect(benefitChanges(two, adjusted, packageProducts, note).map(line)).toEqual([
+      [`${product.name}（${md(old.purchasedAt)} 购）`, "-1 次", `可用 ${(old.remainingSessions ?? 0) - 1} 次 · 私教合计 可用 ${two.privateRemaining - 1} 次 · 冻结 ${start.frozen} 次`],
+    ]);
+    expect(fresh.remainingSessions).toBe(10);
+  });
+
+  it("leaves a member with one 私教 pack as before: the name alone and the total", () => {
+    const start = who("林晓");
+    const card = start.cards.find((item) => pkg(item.packageId).scope === "private" && !item.refunded)!;
+    const adjusted = { ...start, privateRemaining: start.privateRemaining + 1, cards: start.cards.map((item) => item.id === card.id ? { ...item, remainingSessions: (item.remainingSessions ?? 0) + 1 } : item) };
+    expect(benefitChanges(start, adjusted, packageProducts, note).map(line)).toEqual([[pkg(card.packageId).name, "+1 次", `可用 ${start.privateRemaining + 1} 次 · 冻结 ${start.frozen} 次`]]);
+  });
+
+  it("dates two 小班 packs of the same product too", () => {
+    const start = who("周宁");
+    const old = start.cards.find((card) => pkg(card.packageId).scope === "group" && !card.refunded)!;
+    const two = grantCard(start, pkg(old.packageId), opts);
+    expect(benefitChanges(start, two, packageProducts, note).map(line)).toEqual([[`${pkg(old.packageId).name}（${md(today)} 购）`, `+${pkg(old.packageId).sessions} 次`, `可用 ${pkg(old.packageId).sessions} 次`]]);
+  });
+});

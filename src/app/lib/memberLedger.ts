@@ -25,10 +25,24 @@ const kindOf = (product: PackageProduct): BenefitKind =>
 const packBalance = (available: number, held: number, frozen: boolean) =>
   `可用 ${available} 次${held ? ` · 冻结 ${held} 次` : ""}${frozen ? " · 卡包已冻结" : ""}`;
 
-function cardBalance(card: MemberCard, product: PackageProduct, member: Member, today: string): string {
+/** Whether the member holds another, still-valid card of the same product (two 私教 10 次课时包, say). */
+const hasTwin = (card: MemberCard, member: Member) =>
+  member.cards.some((other) => other.id !== card.id && other.packageId === card.packageId && !other.refunded);
+
+/** A pack's name in 权益流水, with its purchase date when the member holds two of it, as 用户卡包 tells them apart. */
+export function packLabel(card: MemberCard, product: PackageProduct, member: Member): string {
+  return product.type !== "pass" && hasTwin(card, member) ? `${product.name}（${card.purchasedAt.slice(5, 10)} 购）` : product.name;
+}
+
+function cardBalance(card: MemberCard, product: PackageProduct, member: Member, today: string, packages: PackageProduct[]): string {
   const kind = kindOf(product);
   if (kind === "private") {
-    return member.privateRefunded ? "已失效" : packBalance(member.privateRemaining, member.frozen, member.privateFrozen);
+    if (member.privateRefunded || card.refunded) return "已失效";
+    const total = packBalance(member.privateRemaining, member.frozen, member.privateFrozen);
+    // With more than one 私教 pack, this pack's own 可用 first (as 用户卡包 shows it), then the member's
+    // total (会员管理's figure); sessions held by bookings are kept on the member, not on a pack.
+    const privatePacks = member.cards.filter((other) => !other.refunded && packages.find((item) => item.id === other.packageId)?.scope === "private").length;
+    return privatePacks > 1 ? `可用 ${card.remainingSessions ?? 0} 次 · 私教合计 ${total}` : total;
   }
   if (card.refunded) return "已失效";
   if (kind === "group") return packBalance(card.remainingSessions ?? 0, card.heldSessions ?? 0, card.frozen);
@@ -80,7 +94,7 @@ export function benefitChanges(before: Member, after: Member, packages: PackageP
     else if (card.refunded) change = sessionChange(-(card.remainingSessions ?? 0) - (card.heldSessions ?? 0), 0) ?? { change: "退款失效", direction: "out" };
     else change = sessionChange((card.remainingSessions ?? 0) - (previous?.remainingSessions ?? 0), (card.heldSessions ?? 0) - (previous?.heldSessions ?? 0));
     change ??= freezeChange(previous, card);
-    if (change) entries.push(entry(kind, product.name, change, cardBalance(card, product, after, now.slice(0, 10))));
+    if (change) entries.push(entry(kind, packLabel(card, product, after), change, cardBalance(card, product, after, now.slice(0, 10), packages)));
   }
 
   // Private sessions are one balance on the member, whichever pack they came from.
@@ -92,7 +106,7 @@ export function benefitChanges(before: Member, after: Member, packages: PackageP
     const previous = earlier.get(moved.id);
     const change = sessionChange(after.privateRemaining - before.privateRemaining, after.frozen - before.frozen)
       ?? (moved.refunded && previous && !previous.refunded ? { change: "退款失效", direction: "out" as const } : freezeChange(previous, moved));
-    if (change) entries.push(entry("private", product.name, change, cardBalance(moved, product, after, now.slice(0, 10))));
+    if (change) entries.push(entry("private", packLabel(moved, product, after), change, cardBalance(moved, product, after, now.slice(0, 10), packages)));
   }
   return entries;
 }
@@ -114,7 +128,7 @@ export function withPassUse(member: Member, packages: PackageProduct[], undone: 
   if (!card || !product) return member;
   const entry: BenefitEntry = {
     id: crypto.randomUUID(), time: now, kind: "pass", card: product.name,
-    ...(undone ? PASS_USE_UNDONE : PASS_USED), balance: cardBalance(card, product, member, now.slice(0, 10)), ...note,
+    ...(undone ? PASS_USE_UNDONE : PASS_USED), balance: cardBalance(card, product, member, now.slice(0, 10), packages), ...note,
   };
   return { ...member, benefitLog: [entry, ...member.benefitLog] };
 }
@@ -203,8 +217,8 @@ export function withSeedHistory(members: Member[], orders: DemoOrder[], bookings
     const opening = (card: MemberCard): BenefitEntry[] => {
       const product = productOf(card.packageId);
       return product ? [{
-        id: `${card.id}-opening`, time: today, kind: kindOf(product), card: product.name, change: "期初余额", direction: "none",
-        balance: cardBalance(card, product, member, today), reason: product.type === "pass" && !card.activatedAt ? "已购卡，首次上课后起算" : "此前的上课未逐笔记录，已计入余额", actor: "系统", opening: true,
+        id: `${card.id}-opening`, time: today, kind: kindOf(product), card: packLabel(card, product, member), change: "期初余额", direction: "none",
+        balance: cardBalance(card, product, member, today, packages), reason: product.type === "pass" && !card.activatedAt ? "已购卡，首次上课后起算" : "此前的上课未逐笔记录，已计入余额", actor: "系统", opening: true,
       }] : [];
     };
     const pass = currentPassCard(member.cards, packages);

@@ -23,7 +23,7 @@ import { computeMonthlyStatus } from "./lib/cardStatus";
 import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoReconRecord, type PayChannel } from "./lib/demoCommerce";
 import { alreadyBooked, applyBookingStatus, bookingActivity, canBookClass, cardForOrder, currentPassCard, chargeForBooking, grantCard, lastClassDate, memberActivity, passActivationText, refundCard, withOrderCards, withPassActivation, type BookingEligibility } from "./lib/memberCards";
 import { holdsSeat, seatsLeft } from "./lib/liveClasses";
-import { classWithTime, orderActivity, profileChange, withBenefitLog, withPassUse, withSeedHistory } from "./lib/memberLedger";
+import { classWithTime, orderActivity, profileChange, withBenefitLog, withPassUse, withSeedHistory, packLabel } from "./lib/memberLedger";
 import { SIGN_IN, changedFields, type AuditAction, type AuditEntry, type AuditObject } from "./lib/auditLog";
 import { DEMO_ACCOUNT, readSession } from "./lib/auth";
 import { buildSeedNotices, type Notif } from "./components/Notifications";
@@ -433,7 +433,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           cards: member.cards.map((item) => item.id === cardId ? { ...item, remainingSessions, activities: [{ id: crypto.randomUUID(), cardKind: (product?.scope === "private" ? "private" : "group") as CardKind, time: localDateTime(), description: `调整次数 ${actualDelta >= 0 ? "+" : ""}${actualDelta}：${reason}`, actor: "管理员" }, ...item.activities] } : item),
           privateRemaining: product?.scope === "private" && member.privatePackageId === product.id ? Math.max(0, member.privateRemaining + actualDelta) : member.privateRemaining,
           // Names the pack: a member can hold more than one.
-          activities: [createActivity({ description: `调整卡包次数 ${actualDelta >= 0 ? "+" : ""}${actualDelta}：${product?.name ?? "卡包"}，${reason}`, actor: "管理员", ref: cardId }), ...member.activities],
+          activities: [createActivity({ description: `调整卡包次数 ${actualDelta >= 0 ? "+" : ""}${actualDelta}：${product ? packLabel(card, product, member) : "卡包"}，${reason}`, actor: "管理员", ref: cardId }), ...member.activities],
         }, packages);
       })),
     addReservation: (reservation) => {
