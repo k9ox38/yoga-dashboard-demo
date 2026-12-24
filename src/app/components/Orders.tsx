@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router";
 import { Search, RefreshCw, Plus, X, ChevronRight, AlertCircle, CheckCircle2, Clock } from "lucide-react";
 import { useStore } from "../store-context";
 import { localDate, localDateTime } from "../lib/dates";
-import { cashReceived, nextOrderNo, type DemoOrder, type OrderStatus, type PayChannel } from "../lib/demoCommerce";
+import { cashReceived, nextOrderNo, offlineAmounts, otherDiscount, type DemoOrder, type OrderStatus, type PayChannel } from "../lib/demoCommerce";
 import { pointsEarned, pointsForDeduction } from "../lib/studioRules";
 import { HAND_ENTERED, RECON_CHANNEL, confirmRefundLine, insertByTime, matchTo, matchWarnings, orderReconOverall, orderReconStatus, payConfirmNote, refundRecon, wechatRefundNo, type RefundRecon, possibleDuplicates, reconLink, recordPayment, type OrderRecon, type PaymentEntry } from "../lib/reconciliation";
 import type { DemoReconRecord } from "../lib/demoCommerce";
@@ -173,7 +173,8 @@ export function Orders() {
       packageName:    pkg?.name         ?? "",
       packageCode:    draft.packageCode ?? "",
       payChannel:     draft.payChannel  ?? "现金",
-      totalAmount:    draft.actualAmount ?? 0,
+      // 原价 is the package's price; 实付 is 原价 − 积分抵扣, or less with a 其他优惠.
+      totalAmount:    pkg?.price ?? draft.actualAmount ?? 0,
       pointsDeduction: draft.pointsDeduction ?? 0,
       actualAmount:   draft.actualAmount ?? 0,
       // 设置 → 积分规则, at the time the order is made.
@@ -307,7 +308,7 @@ function OrderDetailDrawer({ order: o, recon, refund, overall, onReconcile, onRe
         <div className="flex-1 space-y-6 overflow-y-auto p-6">
           <section><div className="text-xs text-[#6B7280]">用户</div><div className="mt-2 flex items-center justify-between gap-3"><div><div className="text-sm font-medium text-stone-900">{o.userName}</div><div className="mt-1 text-xs text-[#6B7280]">{o.userPhone}</div></div>{onOpenMember && <button onClick={onOpenMember} className="inline-flex items-center gap-0.5 text-xs text-emerald-700 hover:underline">查看会员<ChevronRight className="size-3.5" /></button>}</div></section>
           <section><div className="text-xs text-[#6B7280]">套餐</div><div className="mt-2 text-sm font-medium text-stone-900">{o.packageName}</div><div className="mt-1 font-mono text-xs text-[#6B7280]">{o.packageCode}</div></section>
-          <section className="rounded-xl bg-stone-50 p-4"><div className="space-y-3 text-sm"><AmountRow label="原价" value={`¥${o.totalAmount.toLocaleString()}`} /><AmountRow label="积分抵扣" value={o.pointsDeduction ? `-¥${o.pointsDeduction.toLocaleString()}${o.pointsUsed ? `（${o.pointsUsed.toLocaleString()} 积分）` : ""}` : "—"} /><div className="border-t border-stone-200 pt-3"><AmountRow label="实付金额" value={`¥${o.actualAmount.toLocaleString()}`} bold /></div>{o.pointsEarned > 0 && <AmountRow label="获得积分" value={`${o.pointsEarned.toLocaleString()} 分`} />}</div></section>
+          <section className="rounded-xl bg-stone-50 p-4"><div className="space-y-3 text-sm"><AmountRow label="原价" value={`¥${o.totalAmount.toLocaleString()}`} /><AmountRow label="积分抵扣" value={o.pointsDeduction ? `-¥${o.pointsDeduction.toLocaleString()}${o.pointsUsed ? `（${o.pointsUsed.toLocaleString()} 积分）` : ""}` : "—"} />{otherDiscount(o) > 0 && <AmountRow label="其他优惠" value={`-¥${otherDiscount(o).toLocaleString()}`} />}<div className="border-t border-stone-200 pt-3"><AmountRow label="实付金额" value={`¥${o.actualAmount.toLocaleString()}`} bold /></div>{o.pointsEarned > 0 && <AmountRow label="获得积分" value={`${o.pointsEarned.toLocaleString()} 分`} />}</div></section>
           <section><div className="text-xs text-[#6B7280]">支付渠道</div><div className="mt-2 text-sm text-stone-800">{o.payChannel}</div></section>
           <ReconSection recon={recon} refund={refund} overall={overall} onReconcile={onReconcile} onRecordPayment={onRecordPayment} />
           <section><div className="mb-4 text-sm font-medium text-stone-900">订单进度</div><div className="relative space-y-6 pl-7 before:absolute before:bottom-2 before:left-[7px] before:top-2 before:w-px before:bg-stone-200"><Timeline label="创建时间" time={o.createdAt} active />{o.paidAt && <Timeline label="支付时间" time={o.paidAt} />}{o.refundedAt && <Timeline label="退款时间" time={o.refundedAt} />}</div></section>
@@ -476,18 +477,27 @@ function OfflineOrderModal({ members, packages, onClose, onSubmit }: {
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  const price = packages.find(p => p.code === v.packageCode)?.price ?? 0;
+  const amounts = offlineAmounts(price, v.pointsDeduction, v.actualAmount);
+  // Picking a package or changing 积分抵扣 sets 实付 back to 原价 − 积分抵扣; staff can then lower it.
   const setPkg = (code: string) => {
-    const pkg = packages.find(p => p.code === code);
-    setV(p => ({ ...p, packageCode: code, actualAmount: pkg?.price ?? p.actualAmount }));
+    const next = packages.find(p => p.code === code)?.price ?? 0;
+    setV(p => ({ ...p, packageCode: code, actualAmount: Math.max(0, next - p.pointsDeduction) }));
+    setErrors((e) => ({ ...e, pkg: "", amount: "", deduction: "" }));
+  };
+  const setDeduction = (value: number) => {
+    setV(p => ({ ...p, pointsDeduction: value, actualAmount: Math.max(0, price - (Number.isFinite(value) ? value : 0)) }));
+    setErrors((e) => ({ ...e, amount: "", deduction: "" }));
   };
 
   const handleSubmit = () => {
     const e: Record<string, string> = {};
     if (!v.userName)          e.userName = "请选择用户";
     if (!v.packageCode)       e.pkg = "请选择套餐";
-    if (v.actualAmount <= 0)  e.amount = "实付金额需大于 0";
+    if (amounts.errors.deduction) e.deduction = amounts.errors.deduction;
+    if (amounts.errors.paid)  e.amount = amounts.errors.paid;
     setErrors(e);
-    if (Object.keys(e).length) return;
+    if (Object.values(e).some(Boolean)) return;
     onSubmit(v);
   };
 
@@ -510,14 +520,17 @@ function OfflineOrderModal({ members, packages, onClose, onSubmit }: {
           </Sel>
         </MF>
         <div className="grid grid-cols-2 gap-4">
+          <MF label="积分抵扣（¥）" error={errors.deduction}>
+            <input type="number" min={0} value={v.pointsDeduction} onChange={(e) => setDeduction(Number(e.target.value))} className={inp(errors.deduction)} />
+            {!errors.deduction && <div className="mt-1 text-xs text-stone-500">{v.pointsDeduction > 0 ? `需 ${pointsForDeduction(v.pointsDeduction, redeemRate).toLocaleString()} 积分` : "不使用积分"}（每 {redeemRate} 分抵 ¥1）</div>}
+          </MF>
           <MF label="实付金额（¥）" error={errors.amount}>
-            <input type="number" min={0} value={v.actualAmount} onChange={(e) => setV(p => ({ ...p, actualAmount: Number(e.target.value) }))} className={inp(errors.amount)} />
-            <div className="mt-1 text-xs text-stone-500">将获得 {pointsEarned(v.actualAmount || 0, purchaseRate).toLocaleString()} 积分（每 ¥1 积 {purchaseRate} 分）</div>
+            <input type="number" min={0} value={v.actualAmount} onChange={(e) => { setV(p => ({ ...p, actualAmount: Number(e.target.value) })); setErrors((x) => ({ ...x, amount: "" })); }} className={inp(errors.amount)} />
+            {!errors.amount && <div className="mt-1 text-xs text-stone-500">将获得 {pointsEarned(v.actualAmount || 0, purchaseRate).toLocaleString()} 积分（每 ¥1 积 {purchaseRate} 分）</div>}
           </MF>
-          <MF label="积分抵扣（¥）">
-            <input type="number" min={0} value={v.pointsDeduction} onChange={(e) => setV(p => ({ ...p, pointsDeduction: Number(e.target.value) }))} className={inp()} />
-            <div className="mt-1 text-xs text-stone-500">{v.pointsDeduction > 0 ? `需 ${pointsForDeduction(v.pointsDeduction, redeemRate).toLocaleString()} 积分` : "不使用积分"}（每 {redeemRate} 分抵 ¥1）</div>
-          </MF>
+        </div>
+        <div aria-label="金额明细" className="rounded-lg bg-stone-50 px-4 py-3 text-sm text-stone-600">
+          原价 ¥{price.toLocaleString()}{v.pointsDeduction > 0 && !amounts.errors.deduction ? ` − 积分抵扣 ¥${v.pointsDeduction.toLocaleString()}` : ""}{amounts.otherDiscount > 0 && !amounts.errors.paid ? ` − 其他优惠 ¥${amounts.otherDiscount.toLocaleString()}` : ""} = <span className="font-medium text-stone-900">实付 ¥{(amounts.errors.paid ? amounts.due : v.actualAmount).toLocaleString()}</span>
         </div>
         <MF label="备注">
           <textarea value={v.remark} onChange={(e) => setV(p => ({ ...p, remark: e.target.value }))} rows={2} className={inp() + " h-auto py-2 resize-none"} placeholder="可选，用于记录线下收款说明" />

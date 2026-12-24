@@ -369,6 +369,24 @@ export function buildDemoOrders(today: Date = new Date()): DemoOrder[] {
 export const demoOrders = buildDemoOrders();
 
 /** Next order number for `day` (YYYY-MM-DD) that is not already taken. */
+/**
+ * 线下录入's amounts. 原价 is the package price; 实付 starts as 原价 − 积分抵扣, as on every other
+ * order, and may be lowered (the difference is 其他优惠) but never raised above it.
+ */
+export function offlineAmounts(price: number, deduction: number, paid: number) {
+  const errors: { deduction?: string; paid?: string } = {};
+  if (!Number.isInteger(deduction) || deduction < 0) errors.deduction = "请输入不小于 0 的整数金额";
+  else if (deduction >= price) errors.deduction = `积分抵扣需小于原价 ¥${price.toLocaleString()}`;
+  const due = Math.max(0, price - (errors.deduction ? 0 : deduction));
+  if (!(paid > 0)) errors.paid = "实付金额需大于 0";
+  else if (paid > due) errors.paid = `实付金额不能高于 ¥${due.toLocaleString()}（原价 − 积分抵扣）`;
+  return { total: price, due, otherDiscount: Math.max(0, Math.round((due - paid) * 100) / 100), errors };
+}
+
+/** What an order's 原价 − 积分抵扣 − 实付 leaves: a 其他优惠 given on a 线下录入 order, else 0. */
+export const otherDiscount = (order: Pick<DemoOrder, "totalAmount" | "pointsDeduction" | "actualAmount">) =>
+  Math.max(0, Math.round((order.totalAmount - (order.pointsDeduction ?? 0) - order.actualAmount) * 100) / 100);
+
 export function nextOrderNo(orders: DemoOrder[], day: string): string {
   const prefix = `ORD-${day.replace(/-/g, "")}-`;
   const taken = orders.filter((item) => item.orderNo.startsWith(prefix)).map((item) => Number(item.orderNo.slice(prefix.length)) || 0);

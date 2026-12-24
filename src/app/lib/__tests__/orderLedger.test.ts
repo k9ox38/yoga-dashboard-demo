@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, packageProducts } from "../../components/data";
-import { buildDemoOrders, buildDemoReconRecords, nextOrderNo, type DemoOrder } from "../demoCommerce";
+import { buildDemoOrders, buildDemoReconRecords, nextOrderNo, offlineAmounts, otherDiscount, type DemoOrder } from "../demoCommerce";
 import { createSampleModel, ledgerStart, type ReportFilter } from "../reportSamples";
 
 const NOW = new Date(2026, 11, 16, 15);
@@ -113,5 +113,22 @@ describe("reports read the order ledger", () => {
     const refunded = modelWith(orders.map((order) => order.id === refunding.id ? { ...order, status: "已退款" as const, refundedAt: `${TODAY} 12:00:00` } : order)).figures(day);
     expect(refunded.refund).toBe(before.refund + (refunding.refundAmount ?? refunding.actualAmount));
     expect(refunded.cash).toBe(before.cash - (refunding.refundAmount ?? refunding.actualAmount));
+  });
+});
+
+describe("线下录入's 原价, 积分抵扣 and 实付", () => {
+  it("takes 原价 from the package and 实付 as 原价 − 积分抵扣, which may be lowered but not raised", () => {
+    expect(offlineAmounts(680, 0, 680)).toEqual({ total: 680, due: 680, otherDiscount: 0, errors: {} });
+    expect(offlineAmounts(680, 30, 650)).toEqual({ total: 680, due: 650, otherDiscount: 0, errors: {} });
+    expect(offlineAmounts(680, 30, 600)).toMatchObject({ due: 650, otherDiscount: 50, errors: {} });
+    expect(offlineAmounts(680, 30, 680).errors).toEqual({ paid: "实付金额不能高于 ¥650（原价 − 积分抵扣）" });
+    expect(offlineAmounts(680, 680, 0).errors).toEqual({ deduction: "积分抵扣需小于原价 ¥680", paid: "实付金额需大于 0" });
+    expect(offlineAmounts(680, 2.5, 677.5).errors.deduction).toBe("请输入不小于 0 的整数金额");
+    expect(offlineAmounts(680, -10, 680).errors.deduction).toBe("请输入不小于 0 的整数金额");
+  });
+
+  it("finds no 其他优惠 on the sample orders, whose 实付 is always 原价 − 积分抵扣", () => {
+    expect(orders.filter((order) => otherDiscount(order) > 0)).toEqual([]);
+    expect(otherDiscount({ totalAmount: 680, pointsDeduction: 30, actualAmount: 600 })).toBe(50);
   });
 });
