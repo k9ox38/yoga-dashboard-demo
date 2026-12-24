@@ -157,7 +157,8 @@ function CardsTab({ cards, members }: { cards: UserCard[]; members: Member[] }) 
           <tbody>{visible.map((member) => {
             const memberCards = cardsFor(member.id);
             const pass = memberCards.find((card) => card.product.type === "pass");
-            const privateCard = memberCards.find((card) => card.product.scope === "private");
+            // Every 私教 pack, newest first, as for 小班 packs: their 可用 add up to 会员管理's.
+            const privateCards = memberCards.filter((card) => card.product.scope === "private" && !card.refunded);
             // 小班课 class packs, newest first; a refunded one is no longer the member's.
             const groupPacks = memberCards.filter((card) => card.product.type === "class_pack" && card.product.scope !== "private" && !card.refunded);
             const activeCard = memberCards.find((card) => cardStatus(card, card.product) === "生效中");
@@ -167,14 +168,16 @@ function CardsTab({ cards, members }: { cards: UserCard[]; members: Member[] }) 
             return <tr key={member.id} className="h-16 border-t border-stone-100 hover:bg-stone-50/70">
               <td className="px-5"><div className="font-semibold text-stone-900">{member.name}</div><div className="mt-0.5 text-xs text-stone-400">{member.phone}</div></td>
               <td className="px-5">{pass ? <CardCell card={pass} /> : <span className="text-stone-400">—</span>}</td>
-              <td className="px-5">{groupPacks.length ? <div className="space-y-1.5 py-2">{groupPacks.map((card) => <CardCell key={card.id} card={card} />)}</div> : <span className="text-stone-400">—</span>}</td>
-              <td className="px-5">{privateCard ? <CardCell card={privateCard} /> : <span className="text-stone-400">—</span>}</td>
+              <td className="px-5">{groupPacks.length ? <div className="space-y-1.5 py-2">{groupPacks.map((card) => <CardCell key={card.id} card={card} bought={sameName(groupPacks, card)} />)}</div> : <span className="text-stone-400">—</span>}</td>
+              <td className="px-5">{privateCards.length ? <div className="space-y-1.5 py-2">{privateCards.map((card) => <CardCell key={card.id} card={card} bought={sameName(privateCards, card)} />)}
+                {/* 私教 sessions held by bookings are kept on the member, not on a pack. */}
+                {member.frozen > 0 && <div className="text-xs text-stone-500">预约冻结 {member.frozen} 次</div>}</div> : <span className="text-stone-400">—</span>}</td>
               <td className="px-5 text-stone-600">{memberCards[0]?.purchasedAt ?? "—"}</td>
               <td className="relative px-5"><TextActions actions={[["详情", () => setDetail(member)], ["更多", () => setMenuId(menuId === member.id ? null : member.id)]]} />
-                {menuId === member.id && <><button className="fixed inset-0 z-10 cursor-default" aria-label="关闭菜单" onClick={() => setMenuId(null)} /><div className="absolute right-5 top-12 z-20 w-56 rounded-lg border border-stone-200 bg-white p-1.5 shadow-lg">
+                {menuId === member.id && <><button className="fixed inset-0 z-10 cursor-default" aria-label="关闭菜单" onClick={() => setMenuId(null)} /><div className="absolute right-5 top-12 z-20 w-60 rounded-lg border border-stone-200 bg-white p-1.5 shadow-lg">
                   {extensionCard && <MenuButton onClick={() => { setAction({ card: extensionCard, kind: "extend" }); setMenuId(null); }}>延期</MenuButton>}
                   {activeCard && <MenuButton onClick={() => freeze(activeCard)}>{activeCard.frozen ? "解冻" : "冻结"}</MenuButton>}
-                  {adjustable.map((card) => <MenuButton key={card.id} onClick={() => { setAction({ card, kind: "adjust" }); setMenuId(null); }}>调整次数 · {card.product.name}</MenuButton>)}
+                  {adjustable.map((card) => <MenuButton key={card.id} onClick={() => { setAction({ card, kind: "adjust" }); setMenuId(null); }}>调整次数 · {card.product.name}<span className="block text-xs text-stone-400">{card.purchasedAt.slice(5, 10)} 购 · 余 {card.remainingSessions ?? 0} 次</span></MenuButton>)}
                   {!extensionCard && !activeCard && !adjustable.length && <div className="px-3 py-2 text-xs text-stone-400">暂无可用操作</div>}
                 </div></>}
               </td>
@@ -191,10 +194,13 @@ function CardsTab({ cards, members }: { cards: UserCard[]; members: Member[] }) 
   </div>;
 }
 
-function CardCell({ card }: { card: UserCard }) {
+/** True when the member holds another pack of the same product in this column, so the purchase date tells them apart. */
+const sameName = (cards: UserCard[], card: UserCard) => cards.some((other) => other.id !== card.id && other.product.id === card.product.id);
+
+function CardCell({ card, bought = false }: { card: UserCard; bought?: boolean }) {
   const status = cardStatus(card, card.product);
   const detail = card.product.type === "pass" ? (card.expireAt ? `至 ${card.expireAt}` : "购买后待激活") : `${card.remainingSessions ?? 0} 次可用${card.heldSessions ? ` · 冻结 ${card.heldSessions} 次` : ""}`;
-  return <div><div className="flex items-center gap-2"><span className="font-medium text-stone-800">{card.product.name}</span><Badge className={status === "生效中" ? "bg-emerald-50 text-emerald-700" : "bg-stone-100 text-stone-500"}>{card.frozen ? "已冻结" : status}</Badge></div><div className="mt-0.5 text-xs text-stone-400">{detail}</div></div>;
+  return <div><div className="flex items-center gap-2"><span className="font-medium text-stone-800">{card.product.name}</span><Badge className={status === "生效中" ? "bg-emerald-50 text-emerald-700" : "bg-stone-100 text-stone-500"}>{card.frozen ? "已冻结" : status}</Badge></div><div className="mt-0.5 text-xs text-stone-400">{detail}{bought ? ` · ${card.purchasedAt.slice(5, 10)} 购` : ""}</div></div>;
 }
 
 export function PackageEditor({ readOnly = false }: { readOnly?: boolean }) {
@@ -270,7 +276,7 @@ function CardActionModal({ action, onClose, onSubmit }: { action: CardAction; on
     if (action.kind === "adjust" && !reason.trim()) return setMissingReason(true);
     onSubmit(action.kind === "extend" ? Number(days) : delta, reason);
   };
-  return <Modal title={action.kind === "extend" ? "延期卡包" : "调整次数"} subtitle={`${action.card.memberName} · ${action.card.product.name}`} onClose={onClose}><div className="space-y-4 p-5">{action.kind === "extend" ? <Field label="延期时长"><SimpleSelect value={days} onChange={setDays} ariaLabel="延期时长" options={[["7", "+7 天"], ["15", "+15 天"], ["30", "+30 天"]]} /></Field> : <><div className="grid grid-cols-2 gap-4"><Field label="调整方式"><SimpleSelect value={direction} onChange={setDirection} ariaLabel="调整方式" options={[["增加", "增加"], ["减少", "减少"]]} /></Field><Field label="调整次数"><input type="number" min={1} value={amount} onChange={(event) => setAmount(Number(event.target.value))} className={inputClass} /></Field></div><div className="rounded-lg bg-stone-50 px-3 py-2 text-sm text-stone-600">当前可用 {before} 次 → 调整后 <span className="font-medium text-stone-900">{Math.max(0, before + (Number.isFinite(delta) ? delta : 0))} 次</span></div><Field label="调整原因"><textarea value={reason} onChange={(event) => { setReason(event.target.value); setMissingReason(false); }} placeholder="如：停课补偿、漏签到补扣" className="min-h-20 w-full rounded-lg border border-stone-200 p-3 text-sm outline-none focus:border-emerald-700" />{missingReason && <div className="mt-1 text-xs text-rose-600">请填写调整原因，会记录在权益流水与审计日志中</div>}</Field></>}</div><ModalFooter onClose={onClose} onConfirm={submit} label="确认操作" /></Modal>;
+  return <Modal title={action.kind === "extend" ? "延期卡包" : "调整次数"} subtitle={`${action.card.memberName} · ${action.card.product.name}（${action.card.purchasedAt.slice(5, 10)} 购）`} onClose={onClose}><div className="space-y-4 p-5">{action.kind === "extend" ? <Field label="延期时长"><SimpleSelect value={days} onChange={setDays} ariaLabel="延期时长" options={[["7", "+7 天"], ["15", "+15 天"], ["30", "+30 天"]]} /></Field> : <><div className="grid grid-cols-2 gap-4"><Field label="调整方式"><SimpleSelect value={direction} onChange={setDirection} ariaLabel="调整方式" options={[["增加", "增加"], ["减少", "减少"]]} /></Field><Field label="调整次数"><input type="number" min={1} value={amount} onChange={(event) => setAmount(Number(event.target.value))} className={inputClass} /></Field></div><div className="rounded-lg bg-stone-50 px-3 py-2 text-sm text-stone-600">当前可用 {before} 次 → 调整后 <span className="font-medium text-stone-900">{Math.max(0, before + (Number.isFinite(delta) ? delta : 0))} 次</span></div><Field label="调整原因"><textarea value={reason} onChange={(event) => { setReason(event.target.value); setMissingReason(false); }} placeholder="如：停课补偿、漏签到补扣" className="min-h-20 w-full rounded-lg border border-stone-200 p-3 text-sm outline-none focus:border-emerald-700" />{missingReason && <div className="mt-1 text-xs text-rose-600">请填写调整原因，会记录在权益流水与审计日志中</div>}</Field></>}</div><ModalFooter onClose={onClose} onConfirm={submit} label="确认操作" /></Modal>;
 }
 
 function ConfirmModal({ title, children, onClose, onConfirm }: { title: string; children: ReactNode; onClose: () => void; onConfirm: () => void }) {
