@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router";
 import { Search, RefreshCw, Plus, X, ChevronRight, AlertCircle, CheckCircle2, Clock } from "lucide-react";
 import { useStore } from "../store-context";
 import { localDate, localDateTime } from "../lib/dates";
-import { cashReceived, type DemoOrder, type OrderStatus, type PayChannel } from "../lib/demoCommerce";
+import { cashReceived, nextOrderNo, type DemoOrder, type OrderStatus, type PayChannel } from "../lib/demoCommerce";
 import { HAND_ENTERED, RECON_CHANNEL, confirmRefundLine, insertByTime, matchTo, matchWarnings, orderReconOverall, orderReconStatus, payConfirmNote, refundRecon, wechatRefundNo, type RefundRecon, possibleDuplicates, reconLink, recordPayment, type OrderRecon, type PaymentEntry } from "../lib/reconciliation";
 import type { DemoReconRecord } from "../lib/demoCommerce";
 import { cardBalanceText, cardForOrder } from "../lib/memberCards";
@@ -165,7 +165,8 @@ export function Orders() {
       id: `o_${Date.now()}`,
       memberId:       member?.id        ?? "",
       packageId:      pkg?.id           ?? "",
-      orderNo: `ORD-OFFLINE-${Date.now().toString().slice(-6)}`,
+      // Numbered like every other order (ORD-日期-序号), so 订单管理 and 审计日志 show it the same way.
+      orderNo:        nextOrderNo(orders, localDate()),
       userName:       draft.userName    ?? "",
       userPhone:      member?.phone     ?? "—",
       packageName:    pkg?.name         ?? "",

@@ -3,7 +3,7 @@ import { members, packageProducts, reservations, type Reservation } from "../../
 import { buildSeedLogs } from "../../components/AuditLog";
 import { SIGN_IN, auditFromActivity, changedFields, classifyActivity, recentSignIns } from "../auditLog";
 import { addDays, localDate } from "../dates";
-import { demoOrders } from "../demoCommerce";
+import { demoOrders, nextOrderNo } from "../demoCommerce";
 import { bookingActivity, grantCard, passActivationText, refundCard, withOrderCards } from "../memberCards";
 import { classWithTime, orderActivity, profileActivity, withSeedHistory } from "../memberLedger";
 
@@ -108,5 +108,20 @@ describe("最近登录 reads the sign-ins 审计日志 holds", () => {
   it("the sample history has the sign-ins 管理员资料 shows", () => {
     expect(recentSignIns(buildSeedLogs()).length).toBeGreaterThan(0);
     expect(recentSignIns(buildSeedLogs()).every((entry) => entry.description === SIGN_IN)).toBe(true);
+  });
+});
+
+describe("a 线下录入 order in 审计日志", () => {
+  it("is numbered like every other order, so its row points at the order, and the next one gets the next number", () => {
+    const day = "2026-12-24";
+    const first = { id: "o_offline_1", orderNo: nextOrderNo(demoOrders, day) };
+    expect(first.orderNo).toMatch(/^ORD-20261224-\d{4}$/);
+    const second = nextOrderNo([...demoOrders, { ...demoOrders[0], ...first }], day);
+    expect(Number(second.slice(-4))).toBe(Number(first.orderNo.slice(-4)) + 1);
+    const pass = packageProducts.find((item) => item.type === "pass")!;
+    const granted = grantCard(linXiao, pass, { today: day, actor: "管理员 · 订单", order: first });
+    const row = auditFromActivity(granted, granted.activities[0], admin);
+    expect(row.description).toContain(`订单 ${first.orderNo}`);
+    expect([row.actionType, row.objectType, row.objectId]).toEqual(["创建", "订单", first.orderNo]);
   });
 });
