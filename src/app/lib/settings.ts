@@ -7,7 +7,8 @@ export type BrandInfo = { name: string; phone: string; address: string; intro: s
 /** A picture on 照片资料 or 首页轮播图: an uploaded file (`src`), or a sample shown as a colour block. */
 export type Photo = { id: string; tone: string; src?: string; name?: string };
 export type BookingRules = { cancelWindowHours: number; bookingCutoffMinutes: number };
-export type PackageRules = { privateDeduct: "预约即扣" | "签到后扣"; passDailyLimit: number };
+/** The daily limit of a 月卡 / 季卡 is each pass's own, set in 套餐管理. */
+export type PackageRules = { privateDeduct: "预约即扣" | "签到后扣" };
 export type PointsRules = { purchaseRate: number; referralPoints: number; redeemRate: number };
 export type ConfigEntry = { key: string; value: string; updatedAt: string };
 
@@ -36,7 +37,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   photos: ["A", "B", "C"].map((letter, index) => ({ id: `photo-${index + 1}`, tone: PHOTO_TONES[index], name: `示例图 ${letter}` })),
   banners: ["A", "B", "C"].map((letter, index) => ({ id: `banner-${index + 1}`, tone: PHOTO_TONES[index], name: `示例图 ${letter}` })),
   booking: { cancelWindowHours: 4, bookingCutoffMinutes: 30 },
-  package: { privateDeduct: "预约即扣", passDailyLimit: 2 },
+  package: { privateDeduct: "签到后扣" },
   points: { purchaseRate: 10, referralPoints: 200, redeemRate: 100 },
   configs: [
     { key: "feature.auto_confirm_booking", value: "false", updatedAt: "2026-06-01" },
@@ -67,7 +68,7 @@ const onOff = (value: boolean) => (value ? "开" : "关");
 
 export const BRAND_FIELDS: FieldSpec<BrandInfo> = { name: { label: "馆所名称" }, phone: { label: "联系电话" }, address: { label: "馆所地址", long: true }, intro: { label: "品牌简介", long: true } };
 export const BOOKING_FIELDS: FieldSpec<BookingRules> = { cancelWindowHours: { label: "取消窗口", unit: "小时" }, bookingCutoffMinutes: { label: "预约截止时间", unit: "分钟" } };
-export const PACKAGE_FIELDS: FieldSpec<PackageRules> = { privateDeduct: { label: "私教课包扣课时机" }, passDailyLimit: { label: "Pass / 月卡每日预约上限", unit: "节" } };
+export const PACKAGE_FIELDS: FieldSpec<PackageRules> = { privateDeduct: { label: "私教课包扣课时机" } };
 export const POINTS_FIELDS: FieldSpec<PointsRules> = { purchaseRate: { label: "购卡积分比例", unit: "分 / ¥1" }, referralPoints: { label: "推荐积分", unit: "分" }, redeemRate: { label: "积分抵扣比例", unit: "分抵 ¥1" } };
 export const PROFILE_FIELDS: FieldSpec<AdminProfile> = { nickname: { label: "昵称" }, email: { label: "邮箱" }, phone: { label: "手机号" }, bio: { label: "个人简介", long: true } };
 export const PREF_FIELDS: FieldSpec<AdminPrefs> = {

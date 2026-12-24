@@ -47,7 +47,7 @@ describe("private sessions are earned at 签到", () => {
     expect(r11.status).toBe("已确认");
     expect(chargeForBooking(linXiao, packageProducts)).toEqual({ cardId: "M000128-private", value: 320 });
     expect(linXiao.frozen).toBe(1);
-    expect(recognitionOn(today, source()).privateClasses).toEqual({ sessions: 0, amount: 0, waiting: 1 });
+    expect(recognitionOn(today, source()).privateClasses).toEqual({ sessions: 0, amount: 0, waiting: 1, noShows: 0 });
   });
 
   it("签到 moves exactly one session's value from 预收余额 into today's 消课", () => {
@@ -56,7 +56,7 @@ describe("private sessions are earned at 签到", () => {
     expect(checkedIn.frozen).toBe(0);
     expect(checkedIn.privateRemaining).toBe(linXiao.privateRemaining);
     expect(privateValue(members) - privateValue(after)).toBe(320);
-    expect(recognitionOn(today, source(after, withStatus("r11", "已签到"))).privateClasses).toEqual({ sessions: 1, amount: 320, waiting: 0 });
+    expect(recognitionOn(today, source(after, withStatus("r11", "已签到"))).privateClasses).toEqual({ sessions: 1, amount: 320, waiting: 0, noShows: 0 });
   });
 
   it("booking holds a session without earning it, and cancelling or 未到 gives it back", () => {
@@ -107,5 +107,29 @@ describe("the report model", () => {
     expect(after.figures(month).recognised - before.figures(month).recognised).toBe(320);
     const group = { type: "小班课" as const, coach: ALL_COACHES };
     expect(after.figures(month, group).recognised).toBe(before.figures(month, group).recognised);
+  });
+});
+
+describe("预约即扣: a charged 私教 no-show", () => {
+  it("uses the held session like a 签到, is earned like one, and settles once on 补签到 or 取消", () => {
+    const charged = applyBookingStatus(linXiao, r11, "已确认", "未到", packageProducts, true);
+    const signedIn = applyBookingStatus(linXiao, r11, "已确认", "已签到", packageProducts);
+    expect(charged).toMatchObject({ privateRemaining: signedIn.privateRemaining, frozen: signedIn.frozen });
+    // 签到后扣 (the default): a no-show gives the session back.
+    expect(applyBookingStatus(linXiao, r11, "已确认", "未到", packageProducts).privateRemaining).toBe(linXiao.privateRemaining + 1);
+    const markedCharged = { ...r11, status: "未到" as const, noShowCharged: true };
+    expect(applyBookingStatus(charged, markedCharged, "未到", "已签到", packageProducts)).toBe(charged); // 补签到: already used
+    expect(applyBookingStatus(charged, markedCharged, "未到", "已取消", packageProducts).privateRemaining).toBe(linXiao.privateRemaining + 1);
+
+    const bookings = reservations.map((item) => item.id === "r11" ? markedCharged : item);
+    const before = recognitionOn(today, source()).privateClasses;
+    const after = recognitionOn(today, source(replace(members, charged), bookings)).privateClasses;
+    expect(after.sessions - before.sessions).toBe(1);
+    expect(after.noShows).toBe(1);
+    expect(after.amount - before.amount).toBe(320);
+    expect(privateValue(members) - privateValue(replace(members, charged))).toBe(320); // what 预收余额 loses
+    // Not charged: neither earned nor taken off the balance.
+    const free = recognitionOn(today, source(replace(members, applyBookingStatus(linXiao, r11, "已确认", "未到", packageProducts)), withStatus("r11", "未到"))).privateClasses;
+    expect([free.sessions, free.noShows, free.amount]).toEqual([before.sessions, 0, before.amount]);
   });
 });

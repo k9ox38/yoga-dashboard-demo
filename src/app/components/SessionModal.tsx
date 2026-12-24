@@ -13,6 +13,7 @@ import { durationMinutes, formatDuration, shiftEnd } from "../lib/time";
 import { DEFAULT_DIFFICULTY, difficultyLabel } from "../lib/difficulty";
 import { localDateTime, localMinute } from "../lib/dates";
 import { canCheckIn, canMarkAbsent, classCancellation, classMoved } from "../lib/liveClasses";
+import { chargesNoShow, cutoffWarning, lateCancel, pastCutoff } from "../lib/studioRules";
 
 function makeEmpty(): ClassSession {
   return {
@@ -289,9 +290,11 @@ type ProxyBookingModalProps = {
   availableMembers: Member[];
   getEligibility: (member: Member) => BookingEligibility;
   session: { className: string; date: string; start: string; end: string; instructor: string; capacity: number; bookedCount: number };
+  /** Shown above the confirm button, such as the 预约截止时间 warning. */
+  notice?: string;
 };
 
-function ProxyBookingModal({ open, onClose, onConfirm, availableMembers, getEligibility, session }: ProxyBookingModalProps) {
+function ProxyBookingModal({ open, onClose, onConfirm, availableMembers, getEligibility, session, notice }: ProxyBookingModalProps) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Member | null>(null);
   const [note, setNote] = useState("");
@@ -463,6 +466,7 @@ function ProxyBookingModal({ open, onClose, onConfirm, availableMembers, getElig
               <div className="absolute bottom-2 right-3 text-[11px] text-stone-400">{note.length}/200</div>
             </div>
           </div>
+          {notice && <div role="note" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{notice}</div>}
           {bookingEligibility?.ok && selected && (
             <div className="rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
               本次预约将使用：{bookingEligibility.label}
@@ -505,7 +509,7 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
   capacity?: number;
   sessionMeta?: { className: string; date: string; start: string; end: string; instructor: string };
 }) {
-  const { reservations, members, sessions, packages, addReservation, updateReservationStatus, canBook } = useStore();
+  const { reservations, members, sessions, packages, templates, addReservation, updateReservationStatus, canBook, settings } = useStore();
   const rows = reservations
     .filter((r) => r.sessionId === sessionId)
     .map((r) => ({ ...r, memberInfo: members.find((m) => m.id === r.memberId) }));
@@ -546,6 +550,7 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
           availableMembers={availableMembers}
           getEligibility={(member) => currentSession ? canBook(member, currentSession) : { ok: false, reason: "排课尚未保存", benefit: "无", label: "" }}
           session={{ ...sessionMeta, capacity: capacity ?? 999, bookedCount }}
+          notice={currentSession && pastCutoff(currentSession, localDateTime(), settings.booking.bookingCutoffMinutes) ? cutoffWarning(settings.booking.bookingCutoffMinutes) : undefined}
         />
       )}
 
@@ -603,7 +608,7 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
                     onClick={() => setOpenMenu(openMenu === r.id ? null : r.id)}
                     className={`text-xs px-1.5 py-0.5 rounded-full cursor-pointer select-none transition-opacity hover:opacity-70 ${STATUS_STYLE[r.status] ?? "bg-stone-100 text-stone-500"}`}
                   >
-                    {r.status} ▾
+                    {r.status}{r.lateCancel ? " · 迟取消" : r.noShowCharged ? " · 已扣次" : ""} ▾
                   </button>
                   {openMenu === r.id && (
                     <>
@@ -615,7 +620,9 @@ function StudentList({ sessionId, capacity, sessionMeta }: {
                             onClick={() => changeStatus(r.id, action.next as Reservation["status"])}
                             className="w-full text-left text-xs px-3 py-2 hover:bg-stone-50 text-stone-700 whitespace-nowrap"
                           >
-                            {action.label}
+                            {action.next === "已取消" && lateCancel(r, localDateTime(), settings.booking.cancelWindowHours) ? `${action.label}（迟取消）`
+                              : action.next === "未到" && chargesNoShow(settings.package.privateDeduct, r, templates.find((t) => t.id === currentSession?.classId)?.format) ? `${action.label}（扣次）`
+                              : action.label}
                           </button>
                         ))}
                         {rosterActions(r, isFull || alreadyBooked(r.memberId, sessionId, reservations, r.id)).length === 0 && (

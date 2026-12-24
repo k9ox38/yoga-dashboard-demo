@@ -28,6 +28,7 @@ export type ClassCancelResult = { ok: true; cancelled: Reservation[] } | { ok: f
 import { classWithTime, orderActivity, profileChange, withBenefitLog, withPassUse, withSeedHistory, packLabel } from "./lib/memberLedger";
 import { SIGN_IN, changedFields, type AuditAction, type AuditEntry, type AuditObject } from "./lib/auditLog";
 import { DEMO_ACCOUNT, readSession } from "./lib/auth";
+import { chargesNoShow, lateCancel, pastCutoff, pointsEarned } from "./lib/studioRules";
 import { BOOKING_FIELDS, BRAND_FIELDS, DEFAULT_ADMIN, DEFAULT_SETTINGS, PACKAGE_FIELDS, POINTS_FIELDS, PREF_FIELDS, PROFILE_FIELDS, describeChanges, maskPhone, photoChanges, type AdminProfile, type Change, type SettingsSection, type StudioSettings } from "./lib/settings";
 import { buildSeedNotices, type Notif } from "./components/Notifications";
 
@@ -199,14 +200,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   // One booking's status change on its member: the held 1 次, 最近上课, a 待激活 pass, 操作记录 and
   // 权益流水. `next` is all bookings after the change; `why` is added to the 操作记录 line.
-  const memberAfterBooking = (member: Member, target: Reservation, status: Reservation["status"], next: Reservation[], why = "") => {
+  // `charged`: a 未到 that keeps its 次 used (设置's 预约即扣 for 私教).
+  const memberAfterBooking = (member: Member, target: Reservation, status: Reservation["status"], next: Reservation[], why = "", charged = false) => {
     // 签到 moves 最近上课 forward and starts a 待激活 pass; 撤销签到 or 取消 puts both back.
     const moved = withPassActivation({
-      ...applyBookingStatus(member, target, target.status, status, packages),
+      ...applyBookingStatus(member, target, target.status, status, packages, charged),
       lastClass: lastClassDate(seedLastClass.get(member.id), next, member.id),
     }, next, packages);
     const pass = passActivationText(member, moved);
-    const step = { description: `${bookingActivity(classWithTime(target), target.status, status, target.chargeValue)}${why}`, actor: "管理员", ref: target.id };
+    // A 补签到 after a charged no-show takes nothing more: the 次 was used when it was marked 未到.
+    const settled = target.noShowCharged && status === "已签到";
+    const step = { description: `${bookingActivity(classWithTime(target), target.status, status, settled ? undefined : target.chargeValue)}${settled ? "，次数已在缺席时扣除" : why}`, actor: "管理员", ref: target.id };
     const note = { reason: step.description, actor: step.actor };
     const logged = withBenefitLog(member, {
       ...moved,
@@ -330,7 +334,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     payOrder: (id) => {
       const order = orders.find((item) => item.id === id);
       if (!order || order.status !== "待支付") return;
-      const paid: DemoOrder = { ...order, status: "已支付", paidAt: localDateTime(), transactionNo: `OFFLINE-${Date.now()}`, pointsEarned: Math.floor(order.actualAmount * 10) };
+      const paid: DemoOrder = { ...order, status: "已支付", paidAt: localDateTime(), transactionNo: `OFFLINE-${Date.now()}`, pointsEarned: pointsEarned(order.actualAmount, settings.points.purchaseRate) };
       setOrders((prev) => prev.map((item) => item.id === id ? paid : item));
       grantOrderCard(paid);
     },
@@ -508,7 +512,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         totalAmount: product.price,
         pointsDeduction: 0,
         actualAmount: product.price,
-        pointsEarned: Math.floor(product.price * 10),
+        pointsEarned: pointsEarned(product.price, settings.points.purchaseRate),
         status: "已支付",
         transactionNo: `MEMBER-${Date.now()}`,
         createdAt: paidAt,
@@ -576,9 +580,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const booking = charge ? { ...reservation, cardId: charge.cardId, chargeValue: charge.value } : reservation;
       setReservations((prev) => [booking, ...prev]);
       if (holdsSeat(booking.status)) changeBooked(booking.sessionId, 1);
+      // 预约截止时间 stops members, not staff: a booking made past it says so.
+      const session = sessions.find((item) => item.id === booking.sessionId);
+      const late = session && pastCutoff(session, localDateTime(), settings.booking.bookingCutoffMinutes) ? `，已过预约截止时间（开课前 ${settings.booking.bookingCutoffMinutes} 分钟）代约` : "";
       setMembers((prev) => prev.map((item) => item.id === booking.memberId ? withBenefitLog(item, {
         ...applyBookingStatus(item, booking, null, booking.status, packages),
-        activities: [createActivity({ description: `代约课程：${classWithTime(booking)}`, actor: "管理员", ref: booking.id }), ...item.activities],
+        activities: [createActivity({ description: `代约课程：${classWithTime(booking)}${late}`, actor: "管理员", ref: booking.id }), ...item.activities],
       }, packages) : item));
     },
     updateReservationStatus: (id, status) => {
@@ -586,9 +593,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!target || target.status === status) return;
       // 恢复预约 takes a seat again, so it needs one free, and the member not booked in the class again since.
       if (!holdsSeat(target.status) && holdsSeat(status) && (isFull(target.sessionId) || alreadyBooked(target.memberId, target.sessionId, reservations, target.id))) return;
-      const next = reservations.map((reservation) => reservation.id === id ? { ...reservation, status } : reservation);
-      setMembers((current) => current.map((member) => member.id === target.memberId ? memberAfterBooking(member, target, status, next) : member));
-      setReservations((prev) => prev.map((reservation) => reservation.id === id ? { ...reservation, status } : reservation));
+      // 设置's rules: a cancel inside 取消窗口 is a 迟取消 (违约, the 次 still goes back); under
+      // 预约即扣 a 私教 no-show keeps its 次 used. Each is kept on the booking until its status changes again.
+      const late = status === "已取消" ? lateCancel(target, localDateTime(), settings.booking.cancelWindowHours) : undefined;
+      const charged = status === "未到" && chargesNoShow(settings.package.privateDeduct, target, formatOf(sessions.find((item) => item.id === target.sessionId)));
+      const changed = (reservation: Reservation): Reservation => {
+        const { lateCancel: _late, noShowCharged: _charged, ...rest } = reservation;
+        return { ...rest, status, ...(late ? { lateCancel: late } : {}), ...(charged ? { noShowCharged: true } : {}) };
+      };
+      const value = target.chargeValue ?? 0;
+      const why = late ? `，迟取消（${late}），记违约`
+        : charged ? `，预约即扣，扣 1 次${value ? `，确认消课 ¥${Math.round(value).toLocaleString()}` : ""}` : "";
+      const next = reservations.map((reservation) => reservation.id === id ? changed(reservation) : reservation);
+      setMembers((current) => current.map((member) => member.id === target.memberId ? memberAfterBooking(member, target, status, next, why, charged) : member));
+      setReservations((prev) => prev.map((reservation) => reservation.id === id ? changed(reservation) : reservation));
       const seat = Number(holdsSeat(status)) - Number(holdsSeat(target.status));
       if (seat) changeBooked(target.sessionId, seat);
     },

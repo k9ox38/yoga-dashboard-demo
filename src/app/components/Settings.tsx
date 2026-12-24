@@ -165,7 +165,7 @@ function PhotoCard({ section, title, desc }: { section: "photos" | "banners"; ti
 /* ─────────────────────────────────────
    Rules: numbers kept as text while typed, checked on 保存
 ───────────────────────────────────── */
-type NumberField<T> = { key: keyof T & string; label: string; unit: string; desc: string; min: number; max: number; hint?: string };
+type NumberField<T> = { key: keyof T & string; label: string; unit: string; desc: string; min: number; max: number; hint?: string; disabled?: boolean };
 
 function useNumberDraft<T extends Record<string, unknown>>(saved: T, fields: NumberField<T>[]) {
   const toText = (source: T) => Object.fromEntries(fields.map((field) => [field.key, String(source[field.key])])) as Record<string, string>;
@@ -191,7 +191,7 @@ function NumberRows<T>({ fields, text, errors, set }: { fields: NumberField<T>[]
       {fields.map((field, index) => (
         <div key={field.key}>
           {index > 0 && <div className="border-t border-stone-100 mb-5" />}
-          <NumericRule label={field.label} unit={field.unit} hint={field.hint} desc={field.desc} value={text[field.key]} error={errors[field.key]} onChange={(value) => set(field.key, value)} />
+          <NumericRule label={field.label} unit={field.unit} hint={field.hint} desc={field.desc} value={text[field.key]} error={errors[field.key]} disabled={field.disabled} onChange={(value) => set(field.key, value)} />
         </div>
       ))}
     </>
@@ -202,8 +202,8 @@ function NumberRows<T>({ fields, text, errors, set }: { fields: NumberField<T>[]
    2. 预约规则
 ───────────────────────────────────── */
 const BOOKING_NUMBERS: NumberField<{ cancelWindowHours: number; bookingCutoffMinutes: number }>[] = [
-  { key: "cancelWindowHours", label: "取消窗口", unit: "小时", min: 0, max: 72, desc: "开课前多少小时内，取消预约将产生违约记录。设为 0 则不限制。" },
-  { key: "bookingCutoffMinutes", label: "预约截止时间", unit: "分钟", min: 0, max: 240, desc: "开课前多少分钟后，不再接受新预约。设为 0 则不限制。" },
+  { key: "cancelWindowHours", label: "取消窗口", unit: "小时", min: 0, max: 72, desc: "开课前多少小时内取消预约，记为迟取消（违约），冻结的次数照常退回。设为 0 则不记录。" },
+  { key: "bookingCutoffMinutes", label: "预约截止时间", unit: "分钟", min: 0, max: 240, desc: "开课前多少分钟起，会员不能再自行预约；管理员代约时会看到提醒，仍可预约。设为 0 则不限制。" },
 ];
 
 function BookingSection() {
@@ -219,7 +219,7 @@ function BookingSection() {
   );
 }
 
-function NumericRule({ label, unit, hint, desc, value, error, onChange }: { label: string; unit: string; hint?: string; desc: string; value: string; error?: string; onChange: (value: string) => void }) {
+function NumericRule({ label, unit, hint, desc, value, error, disabled, onChange }: { label: string; unit: string; hint?: string; desc: string; value: string; error?: string; disabled?: boolean; onChange: (value: string) => void }) {
   return (
     <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
       <div className="min-w-0 flex-1 basis-56">
@@ -236,7 +236,8 @@ function NumericRule({ label, unit, hint, desc, value, error, onChange }: { labe
             value={value}
             onChange={(e) => onChange(e.target.value)}
             min={0}
-            className={`w-20 h-9 px-3 rounded-lg border bg-white text-sm text-right focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 ${error ? "border-rose-400" : "border-stone-200"}`}
+            disabled={disabled}
+            className={`w-20 h-9 px-3 rounded-lg border bg-white text-sm disabled:cursor-not-allowed disabled:bg-stone-50 disabled:text-stone-400 text-right focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 ${error ? "border-rose-400" : "border-stone-200"}`}
           />
           <span className="whitespace-nowrap">{unit}</span>
         </div>
@@ -249,33 +250,42 @@ function NumericRule({ label, unit, hint, desc, value, error, onChange }: { labe
 /* ─────────────────────────────────────
    3. 套餐规则
 ───────────────────────────────────── */
-const PACKAGE_NUMBERS: NumberField<{ passDailyLimit: number }>[] = [
-  { key: "passDailyLimit", label: "Pass / 月卡每日预约上限", unit: "节", min: 0, max: 10, desc: "同一会员每日通过 Pass 或月卡最多可预约的课程节数。设为 0 则不限制。" },
-];
-
 function PackageSection() {
-  const { settings, saveSettings } = useStore();
+  const { settings, saveSettings, packages } = useStore();
+  const navigate = useNavigate();
   const [deduct, setDeduct] = useState<PackageRules["privateDeduct"]>(settings.package.privateDeduct);
-  const form = useNumberDraft({ passDailyLimit: settings.package.passDailyLimit }, PACKAGE_NUMBERS);
   const [saved, flash] = useSavedFlash();
-  const save = () => { const numbers = form.parse(); if (numbers && saveSettings("package", { privateDeduct: deduct, passDailyLimit: numbers.passDailyLimit })) flash(); };
+  const save = () => { if (saveSettings("package", { privateDeduct: deduct })) flash(); };
+  const passes = packages.filter((item) => item.type === "pass" && item.status === "上架中");
   return (
     <Card title="套餐规则" desc="适用于私教课包与 Pass / 月卡的预约扣费规则">
       <div className="space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
           <div className="min-w-0 flex-1 basis-56">
             <div className="text-sm text-stone-900">私教课包扣课时机</div>
-            <div className="text-xs text-stone-500 mt-0.5">预约即扣：私教课成功预约即扣课时；签到后扣：签到后才扣。</div>
+            <div className="text-xs text-stone-500 mt-0.5">两种方式都在预约时冻结 1 次、取消时退回。签到后扣：缺席退回次数；预约即扣：缺席也扣次，并确认消课收入。只影响之后标记的缺席。</div>
           </div>
           <SelectMenu value={deduct} onValueChange={(value) => setDeduct(value as PackageRules["privateDeduct"])} aria-label="私教课包扣课时机" className="h-9 shrink-0">
-            <option value="预约即扣">预约即扣</option>
             <option value="签到后扣">签到后扣</option>
+            <option value="预约即扣">预约即扣</option>
           </SelectMenu>
         </div>
         <div className="border-t border-stone-100" />
-        <NumberRows fields={PACKAGE_NUMBERS} {...form} />
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+          <div className="min-w-0 flex-1 basis-56">
+            <div className="text-sm text-stone-900">Pass / 月卡每日预约上限</div>
+            <div className="text-xs text-stone-500 mt-0.5">每张卡各自设定，在套餐管理中修改；超过当天上限时，从会员的课时包扣次。</div>
+            <ul className="mt-2 flex flex-wrap gap-2 text-xs">
+              {passes.map((pass) => <li key={pass.id} className="rounded-full bg-stone-100 px-2.5 py-1 text-stone-700">{pass.name}：每天最多 {pass.dailyLimit ?? 1} 节</li>)}
+              {!passes.length && <li className="text-stone-400">暂无上架的 Pass / 月卡</li>}
+            </ul>
+          </div>
+          <button type="button" onClick={() => navigate("/packages")} className="h-8 shrink-0 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-700 flex items-center gap-1.5">
+            去套餐管理 <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
-      <SaveRow dirty={form.dirty || deduct !== settings.package.privateDeduct} saved={saved} onSave={save} onReset={() => { form.reset(); setDeduct(settings.package.privateDeduct); }} />
+      <SaveRow dirty={deduct !== settings.package.privateDeduct} saved={saved} onSave={save} onReset={() => setDeduct(settings.package.privateDeduct)} />
     </Card>
   );
 }
@@ -284,9 +294,9 @@ function PackageSection() {
    4. 积分规则
 ───────────────────────────────────── */
 const POINTS_NUMBERS: NumberField<{ purchaseRate: number; referralPoints: number; redeemRate: number }>[] = [
-  { key: "purchaseRate", label: "购卡积分比例", hint: "消费每 ¥1 积", unit: "分", min: 0, max: 100, desc: "会员购买课程套餐时，按消费金额折算积分。" },
-  { key: "referralPoints", label: "推荐积分", hint: "成功推荐每人积", unit: "分", min: 0, max: 10000, desc: "会员成功推荐新会员注册并首次购卡后，推荐人获得积分。" },
-  { key: "redeemRate", label: "积分抵扣比例", hint: "每", unit: "分抵 ¥1", min: 1, max: 10000, desc: "会员在购卡时使用积分抵扣金额的换算比例。" },
+  { key: "purchaseRate", label: "购卡积分比例", hint: "消费每 ¥1 积", unit: "分", min: 0, max: 100, desc: "之后新建的订单按实付金额折算积分（订单详情可见）；已有订单不变。" },
+  { key: "referralPoints", label: "推荐积分", hint: "成功推荐每人积", unit: "分", min: 0, max: 10000, desc: "推荐功能暂未开放，此项暂不生效。", disabled: true },
+  { key: "redeemRate", label: "积分抵扣比例", hint: "每", unit: "分抵 ¥1", min: 1, max: 10000, desc: "线下录入订单时，按此比例换算积分抵扣金额所需的积分。" },
 ];
 
 function PointsSection() {

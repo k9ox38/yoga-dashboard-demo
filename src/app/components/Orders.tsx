@@ -4,6 +4,7 @@ import { Search, RefreshCw, Plus, X, ChevronRight, AlertCircle, CheckCircle2, Cl
 import { useStore } from "../store-context";
 import { localDate, localDateTime } from "../lib/dates";
 import { cashReceived, nextOrderNo, type DemoOrder, type OrderStatus, type PayChannel } from "../lib/demoCommerce";
+import { pointsEarned, pointsForDeduction } from "../lib/studioRules";
 import { HAND_ENTERED, RECON_CHANNEL, confirmRefundLine, insertByTime, matchTo, matchWarnings, orderReconOverall, orderReconStatus, payConfirmNote, refundRecon, wechatRefundNo, type RefundRecon, possibleDuplicates, reconLink, recordPayment, type OrderRecon, type PaymentEntry } from "../lib/reconciliation";
 import type { DemoReconRecord } from "../lib/demoCommerce";
 import { cardBalanceText, cardForOrder } from "../lib/memberCards";
@@ -32,7 +33,7 @@ const statusBadge = ORDER_STATUS_BADGE;
 /* ─── Main component ─────────────────────────────── */
 
 export function Orders() {
-  const { members, packages, orders, addOrder, updateOrder, payOrder, refundOrder, reconRecords, updateReconRecords, recordAudit } = useStore();
+  const { members, packages, orders, addOrder, updateOrder, payOrder, refundOrder, reconRecords, updateReconRecords, recordAudit, settings } = useStore();
   const memberOptions = members.map((member) => ({ id: member.id, name: member.name, phone: member.phone }));
   const packageOptions = packages.filter((item) => item.status === "上架中").map((item) => ({ id: item.id, code: item.code, name: item.name, price: item.price }));
   const [modal, setModal]       = useState<ModalState>({ kind: "none" });
@@ -175,7 +176,9 @@ export function Orders() {
       totalAmount:    draft.actualAmount ?? 0,
       pointsDeduction: draft.pointsDeduction ?? 0,
       actualAmount:   draft.actualAmount ?? 0,
-      pointsEarned:   Math.floor((draft.actualAmount ?? 0) * 10),
+      // 设置 → 积分规则, at the time the order is made.
+      pointsEarned:   pointsEarned(draft.actualAmount ?? 0, settings.points.purchaseRate),
+      ...(draft.pointsDeduction ? { pointsUsed: pointsForDeduction(draft.pointsDeduction, settings.points.redeemRate) } : {}),
       status:         "已支付",
       transactionNo:  `OFFLINE-${Date.now()}`,
       createdAt:      now,
@@ -304,7 +307,7 @@ function OrderDetailDrawer({ order: o, recon, refund, overall, onReconcile, onRe
         <div className="flex-1 space-y-6 overflow-y-auto p-6">
           <section><div className="text-xs text-[#6B7280]">用户</div><div className="mt-2 flex items-center justify-between gap-3"><div><div className="text-sm font-medium text-stone-900">{o.userName}</div><div className="mt-1 text-xs text-[#6B7280]">{o.userPhone}</div></div>{onOpenMember && <button onClick={onOpenMember} className="inline-flex items-center gap-0.5 text-xs text-emerald-700 hover:underline">查看会员<ChevronRight className="size-3.5" /></button>}</div></section>
           <section><div className="text-xs text-[#6B7280]">套餐</div><div className="mt-2 text-sm font-medium text-stone-900">{o.packageName}</div><div className="mt-1 font-mono text-xs text-[#6B7280]">{o.packageCode}</div></section>
-          <section className="rounded-xl bg-stone-50 p-4"><div className="space-y-3 text-sm"><AmountRow label="原价" value={`¥${o.totalAmount.toLocaleString()}`} /><AmountRow label="积分抵扣" value={o.pointsDeduction ? `-¥${o.pointsDeduction.toLocaleString()}` : "—"} /><div className="border-t border-stone-200 pt-3"><AmountRow label="实付金额" value={`¥${o.actualAmount.toLocaleString()}`} bold /></div></div></section>
+          <section className="rounded-xl bg-stone-50 p-4"><div className="space-y-3 text-sm"><AmountRow label="原价" value={`¥${o.totalAmount.toLocaleString()}`} /><AmountRow label="积分抵扣" value={o.pointsDeduction ? `-¥${o.pointsDeduction.toLocaleString()}${o.pointsUsed ? `（${o.pointsUsed.toLocaleString()} 积分）` : ""}` : "—"} /><div className="border-t border-stone-200 pt-3"><AmountRow label="实付金额" value={`¥${o.actualAmount.toLocaleString()}`} bold /></div>{o.pointsEarned > 0 && <AmountRow label="获得积分" value={`${o.pointsEarned.toLocaleString()} 分`} />}</div></section>
           <section><div className="text-xs text-[#6B7280]">支付渠道</div><div className="mt-2 text-sm text-stone-800">{o.payChannel}</div></section>
           <ReconSection recon={recon} refund={refund} overall={overall} onReconcile={onReconcile} onRecordPayment={onRecordPayment} />
           <section><div className="mb-4 text-sm font-medium text-stone-900">订单进度</div><div className="relative space-y-6 pl-7 before:absolute before:bottom-2 before:left-[7px] before:top-2 before:w-px before:bg-stone-200"><Timeline label="创建时间" time={o.createdAt} active />{o.paidAt && <Timeline label="支付时间" time={o.paidAt} />}{o.refundedAt && <Timeline label="退款时间" time={o.refundedAt} />}</div></section>
@@ -465,6 +468,8 @@ function OfflineOrderModal({ members, packages, onClose, onSubmit }: {
   onClose: () => void;
   onSubmit: (d: Partial<Order>) => void;
 }) {
+  const { settings } = useStore();
+  const { purchaseRate, redeemRate } = settings.points;
   const [v, setV] = useState<{ userName: string; packageCode: string; payChannel: PayChannel; actualAmount: number; pointsDeduction: number; remark: string }>({
     userName: members[0]?.name ?? "", packageCode: packages[0]?.code ?? "", payChannel: "现金",
     actualAmount: packages[0]?.price ?? 0, pointsDeduction: 0, remark: "",
@@ -507,9 +512,11 @@ function OfflineOrderModal({ members, packages, onClose, onSubmit }: {
         <div className="grid grid-cols-2 gap-4">
           <MF label="实付金额（¥）" error={errors.amount}>
             <input type="number" min={0} value={v.actualAmount} onChange={(e) => setV(p => ({ ...p, actualAmount: Number(e.target.value) }))} className={inp(errors.amount)} />
+            <div className="mt-1 text-xs text-stone-500">将获得 {pointsEarned(v.actualAmount || 0, purchaseRate).toLocaleString()} 积分（每 ¥1 积 {purchaseRate} 分）</div>
           </MF>
           <MF label="积分抵扣（¥）">
             <input type="number" min={0} value={v.pointsDeduction} onChange={(e) => setV(p => ({ ...p, pointsDeduction: Number(e.target.value) }))} className={inp()} />
+            <div className="mt-1 text-xs text-stone-500">{v.pointsDeduction > 0 ? `需 ${pointsForDeduction(v.pointsDeduction, redeemRate).toLocaleString()} 积分` : "不使用积分"}（每 {redeemRate} 分抵 ¥1）</div>
           </MF>
         </div>
         <MF label="备注">

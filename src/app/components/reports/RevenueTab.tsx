@@ -115,7 +115,7 @@ const revenueMetrics = (ledgerFrom: string): Array<[string, string]> => [
   ["数据来源", `${ledgerFrom} 起的订单、销售额与退款取自订单管理；今天的消课确认收入取自会员卡包与签到；更早的月份与消课为示例`],
   ["销售额", "已支付订单实付金额合计（含之后退款的订单），按支付日计"],
   ["现金收入", "销售额 − 已退款金额（按退款日计；退款中的订单确认后才扣除）"],
-  ["消课确认收入", "月卡/季卡按有效天数逐日确认（售价 ÷ 有效天数）；私教与课时包按签到确认（售价 ÷ 节数），预约、取消、缺席不确认"],
+  ["消课确认收入", "月卡/季卡按有效天数逐日确认（售价 ÷ 有效天数）；私教与课时包按签到确认（售价 ÷ 节数）；私教在「预约即扣」时缺席也确认；预约、取消不确认"],
   ["净增预收", "现金收入 − 消课确认收入"],
   ["预收余额", "私教与课时包未上课节数（可用 + 预约冻结）× 单节价 + 有效月卡/季卡未使用天数折算"],
   ["客单价", "销售额 ÷ 已支付订单数"],
@@ -347,10 +347,10 @@ function TodayRecognition({ today }: { today: DayRecognition }) {
       </div>
       <div className="mt-2 space-y-1.5 text-xs text-stone-600">
         <div className="flex justify-between gap-3"><span>月卡 / 季卡 {passes.cards} 张按天确认</span><span className="tabular-nums">{yuan(passes.amount)}</span></div>
-        <div className="flex justify-between gap-3"><span>私教签到 {privateClasses.sessions} 节{privateClasses.waiting ? ` · 待签到 ${privateClasses.waiting} 节` : ""}</span><span className="tabular-nums">{yuan(privateClasses.amount)}</span></div>
+        <div className="flex justify-between gap-3"><span>私教签到 {privateClasses.sessions - privateClasses.noShows} 节{privateClasses.noShows ? ` · 缺席扣次 ${privateClasses.noShows} 节` : ""}{privateClasses.waiting ? ` · 待签到 ${privateClasses.waiting} 节` : ""}</span><span className="tabular-nums">{yuan(privateClasses.amount)}</span></div>
         {groupPacks.sessions > 0 && <div className="flex justify-between gap-3"><span>课时包签到 {groupPacks.sessions} 节</span><span className="tabular-nums">{yuan(groupPacks.amount)}</span></div>}
       </div>
-      <p className="mt-2 text-[11px] leading-4 text-stone-500">私教课与课时包小班课签到后确认收入，并从预收余额中扣除；取消或缺席不扣次。</p>
+      <p className="mt-2 text-[11px] leading-4 text-stone-500">私教课与课时包小班课签到后确认收入，并从预收余额中扣除；取消不扣次，缺席仅在私教「预约即扣」时扣次。</p>
     </div>
   );
 }

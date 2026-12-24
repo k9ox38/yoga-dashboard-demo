@@ -6,6 +6,7 @@ import type { Member, MemberCard, PackageProduct, PackageStatus, PackageType } f
 import { localDate } from "../lib/dates";
 import { computePackCardStatus, type PackCardStatus } from "../lib/cardStatus";
 import { SelectMenu } from "./SelectMenu";
+import { privateChargeText } from "../lib/studioRules";
 
 type CardStatus = PackCardStatus;
 type UserCard = MemberCard & { memberId: string; memberName: string; memberPhone: string; product: PackageProduct };
@@ -206,7 +207,7 @@ function CardCell({ card, bought = false }: { card: UserCard; bought?: boolean }
 export function PackageEditor({ readOnly = false }: { readOnly?: boolean }) {
   const navigate = useNavigate();
   const { id } = useParams();
-  const { packages, members, addPackage, updatePackage } = useStore();
+  const { packages, members, addPackage, updatePackage, settings } = useStore();
   const initial = packages.find((item) => item.id === id) ?? null;
   const isNew = !id;
   const hasSales = initial ? members.some((member) => member.cards.some((card) => card.packageId === initial.id)) : false;
@@ -245,7 +246,7 @@ export function PackageEditor({ readOnly = false }: { readOnly?: boolean }) {
           </FormCard>
           <FormCard title="套餐权益">
             {type === "class_pack" ? <Field label="购买次数"><div className="inline-flex h-11 items-center overflow-hidden rounded-lg border border-stone-200 bg-white"><button disabled={readOnly || sessions <= 1} onClick={() => setSessions(Math.max(1, sessions - 1))} className="h-full w-11 text-lg text-stone-500 hover:bg-stone-50 disabled:opacity-40">−</button><span className="w-16 text-center text-base font-semibold tabular-nums">{sessions}</span><button disabled={readOnly} onClick={() => setSessions(sessions + 1)} className="h-full w-11 text-lg text-stone-500 hover:bg-stone-50 disabled:opacity-40">+</button></div></Field> : <div className="grid gap-4 sm:grid-cols-2"><Field label="有效天数"><input disabled={readOnly} type="number" min={1} value={validDays} onChange={(event) => setValidDays(Number(event.target.value))} className={inputClass} /></Field><Field label="每日预约上限"><input disabled={readOnly} type="number" min={1} value={dailyLimit} onChange={(event) => setDailyLimit(Number(event.target.value))} className={inputClass} /></Field></div>}
-            <div className="rounded-lg bg-emerald-50 px-4 py-3 text-sm leading-6 text-emerald-800">{type === "class_pack" ? "预约时冻结次数，完成上课后扣次；取消或缺席不扣次。" : "在有效期内按每日预约上限使用小班课权益。"}</div>
+            <div className="rounded-lg bg-emerald-50 px-4 py-3 text-sm leading-6 text-emerald-800">{type === "class_pack" ? scope === "private" ? `${privateChargeText(settings.package.privateDeduct)}（设置 → 套餐规则）。` : "预约时冻结次数，完成上课后扣次；取消或缺席不扣次。" : "在有效期内按每日预约上限使用小班课权益。"}</div>
             <Field label="状态"><div className="grid max-w-sm grid-cols-2 gap-2"><Choice disabled={readOnly} active={status === "上架中"} onClick={() => setStatus("上架中")}>上架</Choice><Choice disabled={readOnly} active={status === "已下架"} onClick={() => setStatus("已下架")}>下架</Choice></div></Field>
           </FormCard>
           {error && <div className="text-sm text-rose-600">{error}</div>}

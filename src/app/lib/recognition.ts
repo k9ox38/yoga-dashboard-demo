@@ -19,8 +19,8 @@ export type RecognitionSource = {
 export type DayRecognition = {
   /** Passes running that day. */
   passes: { cards: number; amount: number };
-  /** Checked-in private sessions; `waiting` are booked for the day and not checked in yet. */
-  privateClasses: { sessions: number; amount: number; waiting: number };
+  /** Private sessions used: checked in, or `noShows` charged under 预约即扣; `waiting` are booked for the day and not checked in yet. */
+  privateClasses: { sessions: number; amount: number; waiting: number; noShows: number };
   /** Checked-in group classes paid from a class pack. */
   groupPacks: { sessions: number; amount: number };
   total: number;
@@ -45,7 +45,7 @@ export function recognitionOn(day: string, { members, packages, reservations, se
     }
   }
 
-  const privateClasses = { sessions: 0, amount: 0, waiting: 0 };
+  const privateClasses = { sessions: 0, amount: 0, waiting: 0, noShows: 0 };
   const groupPacks = { sessions: 0, amount: 0 };
   for (const booking of reservations) {
     if (booking.date !== day || booking.benefit !== "扣次 1 次") continue;
@@ -53,7 +53,10 @@ export function recognitionOn(day: string, { members, packages, reservations, se
     const template = templates.find((item) => item.id === session?.classId) ?? templates.find((item) => item.name === booking.className);
     const isPrivate = template?.format === "私教";
     if (booking.status === "已确认" && isPrivate) privateClasses.waiting += 1;
-    if (booking.status !== "已签到") continue;
+    // Under 预约即扣 a 私教 no-show used its 次 too, so it is earned like a 签到.
+    const chargedNoShow = booking.status === "未到" && booking.noShowCharged && isPrivate;
+    if (booking.status !== "已签到" && !chargedNoShow) continue;
+    if (chargedNoShow) privateClasses.noShows += 1;
     const value = booking.chargeValue ?? unitValue(members.find((item) => item.id === booking.memberId), packages);
     const bucket = isPrivate ? privateClasses : groupPacks;
     bucket.sessions += 1;

@@ -113,6 +113,10 @@ export type Reservation = {
   cardId?: string;
   /** For a 扣次 booking: what one session is worth (pack price ÷ sessions), recognised at 签到. */
   chargeValue?: number;
+  /** A cancel inside 设置's 取消窗口 (迟取消, recorded as 违约): how close to the start it was, e.g. "开课前 2 小时". */
+  lateCancel?: string;
+  /** A 未到 under 预约即扣: the 次 stays used and counts as 消课. */
+  noShowCharged?: boolean;
 };
 
 export type Member = {

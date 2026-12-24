@@ -330,29 +330,31 @@ export function bookingPackName(booking: Pick<Reservation, "benefit" | "cardId">
 }
 
 type Hold = "reserved" | "used" | "released";
-const holdOf = (status: Reservation["status"] | null): Hold =>
-  status === "已确认" ? "reserved" : status === "已签到" ? "used" : "released";
+const holdOf = (status: Reservation["status"] | null, noShowCharged = false): Hold =>
+  status === "已确认" ? "reserved" : status === "已签到" || (status === "未到" && noShowCharged) ? "used" : "released";
 /** What each state takes from the member's sessions, from before booking: [可用, 预约冻结]. */
 const HOLD: Record<Hold, [number, number]> = { reserved: [-1, 1], used: [-1, 0], released: [0, 0] };
 
 /**
  * Moves a 扣次 booking from one status to another (`from` = null for a new booking). Booking holds
  * a session (可用 → 预约冻结), 签到 uses it up, and cancelling or 未到 gives it back: the member page's
- * "完成上课后扣次；取消或缺席不扣次". A session from a refunded card is not given back.
+ * "完成上课后扣次；取消或缺席不扣次". Under 设置's 预约即扣 a 私教 未到 uses it up too: the booking's
+ * `noShowCharged` says so for `from`, `toCharged` for `to`. A session from a refunded card is not given back.
  *
  * A private session moves the member's private balance (可用 and 预约冻结) along with its card. A
  * 小班课 class pack keeps its own count on the card (`remainingSessions` and `heldSessions`).
  */
 export function applyBookingStatus(
   member: Member,
-  booking: Pick<Reservation, "benefit" | "cardId">,
+  booking: Pick<Reservation, "benefit" | "cardId" | "noShowCharged">,
   from: Reservation["status"] | null,
   to: Reservation["status"],
   packages: PackageProduct[],
+  toCharged = false,
 ): Member {
   if (booking.benefit !== "扣次 1 次") return member;
-  const [availableFrom, heldFrom] = HOLD[holdOf(from)];
-  const [availableTo, heldTo] = HOLD[holdOf(to)];
+  const [availableFrom, heldFrom] = HOLD[holdOf(from, booking.noShowCharged)];
+  const [availableTo, heldTo] = HOLD[holdOf(to, toCharged)];
   const card = booking.cardId ? member.cards.find((item) => item.id === booking.cardId) : undefined;
   const available = card?.refunded ? 0 : availableTo - availableFrom;
   const held = heldTo - heldFrom;

@@ -22,6 +22,8 @@ export type DemoOrder = {
   pointsDeduction: number;
   actualAmount: number;
   pointsEarned: number;
+  /** Points a 积分抵扣 took, at 设置's 积分抵扣比例 when the order was made (orders made before then don't say). */
+  pointsUsed?: number;
   status: OrderStatus;
   transactionNo?: string;
   createdAt: string;

@@ -25,6 +25,7 @@ import { computeMonthlyStatus, privateStatus } from "../lib/cardStatus";
 import { bookingPackName, openGroupPacks, type BookingEligibility } from "../lib/memberCards";
 import { FIRST_CLASS_NUDGE_DAYS, awaitingFirstClass, firstClassWhen, type AwaitingMember } from "../lib/reportMetrics";
 import { sessionsToBook } from "../lib/liveClasses";
+import { cutoffWarning, pastCutoff, privateChargeText } from "../lib/studioRules";
 import { MemberCardDrawer, type MemberPackagePreset } from "./MemberCardDrawer";
 import { SelectMenu } from "./SelectMenu";
 import { MemberPurchases } from "./MemberPurchases";
@@ -137,7 +138,7 @@ function MemberDetail({ member, bookings, notice, initialTab, onBack, onEdit, on
   const [reservationStatus, setReservationStatus] = useState("全部状态");
   const [reservationPage, setReservationPage] = useState(1);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const { packages } = useStore();
+  const { packages, settings } = useStore();
   const tabs = DETAIL_TABS;
   // 小班课 class packs with classes left; a group class is paid from one when the pass can't be used.
   const groupPacks = openGroupPacks(member, packages, localDate());
@@ -167,7 +168,7 @@ function MemberDetail({ member, bookings, notice, initialTab, onBack, onEdit, on
             <section className={`${cardClass} p-5`}>
               <div className="flex items-center gap-4"><div className="flex size-14 items-center justify-center rounded-full bg-booking-soft text-emerald-700"><UserRound className="size-7" /></div><div className="text-lg font-semibold text-slate-900">私教卡</div><span className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600">{privateStatus(member) === "有次数" ? "无有效期" : privateStatus(member)}</span>{member.privateFrozen && <span className="rounded-full bg-blue-50 px-3 py-1 text-xs text-blue-700">已冻结</span>}</div>
               <div className="mt-8 grid grid-cols-2 divide-x divide-slate-200 text-center"><div><div className="text-3xl font-semibold text-slate-950">{member.privateRemaining}<span className="ml-2 text-base font-normal">次</span></div><div className="mt-1 text-sm text-slate-500">可用次数</div></div><div><div className="text-3xl font-semibold text-slate-950">{member.frozen}<span className="ml-2 text-base font-normal">次</span></div><div className="mt-1 text-sm text-slate-500">预约冻结</div></div></div>
-              <div className="mt-7 border-b border-slate-100 pb-5 text-sm text-slate-500">完成上课后扣次；取消或缺席不扣次</div><div className="flex justify-end pt-4"><Button variant="ghost" className="h-auto px-0 text-emerald-700 hover:bg-transparent" onClick={() => onCard("private")}>购买次数 <ChevronRight /></Button></div>
+              <div className="mt-7 border-b border-slate-100 pb-5 text-sm text-slate-500">{privateChargeText(settings.package.privateDeduct)}</div><div className="flex justify-end pt-4"><Button variant="ghost" className="h-auto px-0 text-emerald-700 hover:bg-transparent" onClick={() => onCard("private")}>购买次数 <ChevronRight /></Button></div>
             </section>
           </div>
           <section className={`${cardClass} overflow-hidden`}>
@@ -204,7 +205,8 @@ function EditDrawer({ member, onClose, onConfirm }: { member: MemberRecord; onCl
  * the pass starts at that first class.
  */
 function BookingDrawer({ member, sessions, templates, firstClass = false, onClose, onConfirm, onGoCard }: { member: MemberRecord; sessions: ClassSession[]; templates: ClassTemplate[]; firstClass?: boolean; onClose: () => void; onConfirm: (sessionId: string) => void; onGoCard: () => void }) {
-  const { canBook } = useStore();
+  const { canBook, settings } = useStore();
+  const cutoff = settings.booking.bookingCutoffMinutes;
   const [visibleSessions] = useState(() => sessionsToBook(sessions, localDateTime()));
   const [sessionId, setSessionId] = useState(() => {
     const bookable = visibleSessions.filter((session) => canBook(member, session).ok);
@@ -212,14 +214,14 @@ function BookingDrawer({ member, sessions, templates, firstClass = false, onClos
   });
   const optionLabel = (session: ClassSession) => {
     const eligibility = canBook(member, session);
-    return `${templates.find((item) => item.id === session.classId)?.name ?? "课程"} · ${session.date} ${session.start}–${session.end} · ${session.instructor}${eligibility.ok ? "" : ` · ${eligibility.reason}`}`;
+    return `${templates.find((item) => item.id === session.classId)?.name ?? "课程"} · ${session.date} ${session.start}–${session.end} · ${session.instructor}${eligibility.ok ? pastCutoff(session, localDateTime(), cutoff) ? " · 已过预约截止" : "" : ` · ${eligibility.reason}`}`;
   };
   const options = visibleSessions.map(optionLabel);
   const fullOptions = visibleSessions.filter((session) => canBook(member, session).otherClass).map(optionLabel);
   const selectedSession = visibleSessions.find((item) => item.id === sessionId);
   const selectedLabel = selectedSession ? optionLabel(selectedSession) : "";
   const eligibility: BookingEligibility = selectedSession ? canBook(member, selectedSession) : { ok: false, reason: "请选择排课", benefit: "无", label: "" };
-  return <DrawerShell title={firstClass ? "约首课" : "代约课程"} description={firstClass ? `${member.name} 的月卡已付款还没开始，首次签到当天起算有效期。` : `从可见排课中为 ${member.name} 创建预约。`} onClose={onClose}><form className="space-y-5 p-6" onSubmit={(event) => { event.preventDefault(); if (sessionId && eligibility.ok) onConfirm(sessionId); }}><div className="space-y-2"><div className="text-sm font-medium">选择排课</div>{visibleSessions.length ? <SimpleSelect value={selectedLabel} onChange={(value) => setSessionId(visibleSessions.find((item) => optionLabel(item) === value)?.id ?? "")} options={options} disabledOptions={fullOptions} ariaLabel="选择排课" className="h-11 w-full" /> : <div className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">暂无未开始的可见排课</div>}</div>{!eligibility.ok && selectedSession && <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{eligibility.otherClass ? <div>{eligibility.reason}，请选择其他课程</div> : <><div>{eligibility.reason}，请先办卡</div><Button type="button" className="mt-3 h-9 bg-amber-800 text-white hover:bg-amber-900" onClick={onGoCard}>去办卡</Button></>}</div>}<div className="space-y-2"><div className="text-sm font-medium">预约备注</div><Textarea placeholder="选填，记录会员需求" className="min-h-24 bg-white" /></div>{eligibility.ok && <div className="rounded-lg border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">本次预约将使用：{eligibility.label}{eligibility.note && <div className="mt-1 text-xs text-emerald-700">{eligibility.note}</div>}</div>}<Button type="submit" disabled={!sessionId || !eligibility.ok} className={`${primaryButtonClass} w-full`}>{firstClass ? "确认约首课" : "确认代约"}</Button></form></DrawerShell>;
+  return <DrawerShell title={firstClass ? "约首课" : "代约课程"} description={firstClass ? `${member.name} 的月卡已付款还没开始，首次签到当天起算有效期。` : `从可见排课中为 ${member.name} 创建预约。`} onClose={onClose}><form className="space-y-5 p-6" onSubmit={(event) => { event.preventDefault(); if (sessionId && eligibility.ok) onConfirm(sessionId); }}><div className="space-y-2"><div className="text-sm font-medium">选择排课</div>{visibleSessions.length ? <SimpleSelect value={selectedLabel} onChange={(value) => setSessionId(visibleSessions.find((item) => optionLabel(item) === value)?.id ?? "")} options={options} disabledOptions={fullOptions} ariaLabel="选择排课" className="h-11 w-full" /> : <div className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">暂无未开始的可见排课</div>}</div>{!eligibility.ok && selectedSession && <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{eligibility.otherClass ? <div>{eligibility.reason}，请选择其他课程</div> : <><div>{eligibility.reason}，请先办卡</div><Button type="button" className="mt-3 h-9 bg-amber-800 text-white hover:bg-amber-900" onClick={onGoCard}>去办卡</Button></>}</div>}{selectedSession && pastCutoff(selectedSession, localDateTime(), cutoff) && <div role="note" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{cutoffWarning(cutoff)}</div>}<div className="space-y-2"><div className="text-sm font-medium">预约备注</div><Textarea placeholder="选填，记录会员需求" className="min-h-24 bg-white" /></div>{eligibility.ok && <div className="rounded-lg border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">本次预约将使用：{eligibility.label}{eligibility.note && <div className="mt-1 text-xs text-emerald-700">{eligibility.note}</div>}</div>}<Button type="submit" disabled={!sessionId || !eligibility.ok} className={`${primaryButtonClass} w-full`}>{firstClass ? "确认约首课" : "确认代约"}</Button></form></DrawerShell>;
 }
 
 export function Members() {
