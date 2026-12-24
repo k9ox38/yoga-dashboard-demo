@@ -57,3 +57,15 @@ export const privateChargeText = (rule: PackageRules["privateDeduct"]) => rule =
 export const pointsEarned = (paid: number, perYuan: number) => Math.max(0, Math.floor(paid * perYuan));
 /** 积分抵扣比例: points a 积分抵扣 of `yuan` takes. */
 export const pointsForDeduction = (yuan: number, pointsPerYuan: number) => Math.max(0, Math.round(yuan * pointsPerYuan));
+
+/** A member's 违约: bookings cancelled inside 取消窗口 (迟取消) and bookings marked 缺席 (未到). */
+export function memberViolations(memberId: string, reservations: Pick<Reservation, "memberId" | "status" | "lateCancel">[]) {
+  const own = reservations.filter((booking) => booking.memberId === memberId);
+  const lateCancels = own.filter((booking) => booking.status === "已取消" && booking.lateCancel).length;
+  const noShows = own.filter((booking) => booking.status === "未到").length;
+  return { lateCancels, noShows, total: lateCancels + noShows };
+}
+
+/** "迟取消 1 · 缺席 2", or "" with none. */
+export const violationText = (counts: { lateCancels: number; noShows: number }) =>
+  [counts.lateCancels ? `迟取消 ${counts.lateCancels}` : "", counts.noShows ? `缺席 ${counts.noShows}` : ""].filter(Boolean).join(" · ");

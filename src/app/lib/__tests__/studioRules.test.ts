@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chargesNoShow, cutoffWarning, lateCancel, leadText, pastCutoff, pointsEarned, pointsForDeduction, privateChargeText } from "../studioRules";
+import { chargesNoShow, cutoffWarning, lateCancel, leadText, memberViolations, pastCutoff, pointsEarned, pointsForDeduction, privateChargeText, violationText } from "../studioRules";
 
 const booking = { date: "2026-12-24", time: "18:30", status: "已确认" as const };
 
@@ -53,5 +53,25 @@ describe("积分规则", () => {
     expect(pointsEarned(680, 0)).toBe(0);
     expect(pointsForDeduction(30, 100)).toBe(3000);
     expect(pointsForDeduction(0, 100)).toBe(0);
+  });
+});
+
+describe("违约 counts", () => {
+  it("count a member's 迟取消 and 缺席, and nothing else", () => {
+    const bookings = [
+      { memberId: "m1", status: "已取消" as const, lateCancel: "开课前 2 小时" },
+      { memberId: "m1", status: "已取消" as const }, // an ordinary cancel
+      { memberId: "m1", status: "未到" as const },
+      { memberId: "m1", status: "未到" as const },
+      { memberId: "m1", status: "已签到" as const },
+      { memberId: "m2", status: "未到" as const },
+      // A 迟取消 that was later 恢复预约 is no longer a cancel.
+      { memberId: "m1", status: "已确认" as const, lateCancel: "开课前 1 小时" },
+    ];
+    expect(memberViolations("m1", bookings)).toEqual({ lateCancels: 1, noShows: 2, total: 3 });
+    expect(memberViolations("m3", bookings)).toEqual({ lateCancels: 0, noShows: 0, total: 0 });
+    expect(violationText({ lateCancels: 1, noShows: 2 })).toBe("迟取消 1 · 缺席 2");
+    expect(violationText({ lateCancels: 0, noShows: 1 })).toBe("缺席 1");
+    expect(violationText({ lateCancels: 0, noShows: 0 })).toBe("");
   });
 });
