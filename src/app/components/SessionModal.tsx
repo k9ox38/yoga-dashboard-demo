@@ -12,7 +12,7 @@ import { DifficultyInput } from "./Difficulty";
 import { durationMinutes, formatDuration, shiftEnd } from "../lib/time";
 import { DEFAULT_DIFFICULTY, difficultyLabel } from "../lib/difficulty";
 import { localDateTime, localMinute } from "../lib/dates";
-import { canCheckIn, canMarkAbsent } from "../lib/liveClasses";
+import { canCheckIn, canMarkAbsent, classCancellation } from "../lib/liveClasses";
 
 function makeEmpty(): ClassSession {
   return {
@@ -37,12 +37,18 @@ type Props = {
   instructors: Instructor[];
   onClose: () => void;
   onSubmit: (values: ClassSession) => void;
-  onDelete?: (id: string) => void;
+  onDelete?: (id: string) => unknown;
 };
 
 export function SessionModal({ open, mode, initial, templates, instructors, onClose, onSubmit, onDelete }: Props) {
   const [values, setValues] = useState<ClassSession>(makeEmpty);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // 取消该排课 asks first, naming the members whose bookings go with the class.
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const { reservations, members } = useStore();
+  const plan = initial?.id ? classCancellation([initial.id], reservations) : { cancel: [], blocked: [] };
+  const nameOf = (memberId: string, fallback: string) => members.find((member) => member.id === memberId)?.name ?? fallback;
+  useEffect(() => { if (!open) setConfirmCancel(false); }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -208,9 +214,31 @@ export function SessionModal({ open, mode, initial, templates, instructors, onCl
         <div className="flex items-center justify-between px-6 py-4 border-t border-stone-200 bg-stone-50 shrink-0">
           <div>
             {mode === "edit" && onDelete && initial && (
-              <button onClick={() => { onDelete(initial.id); onClose(); }} className="h-9 px-3 rounded-lg text-rose-600 hover:bg-rose-50 text-sm flex items-center gap-1.5">
+              <button onClick={() => setConfirmCancel(true)} className="h-9 px-3 rounded-lg text-rose-600 hover:bg-rose-50 text-sm flex items-center gap-1.5">
                 <Trash2 className="w-4 h-4" /> 取消该排课
               </button>
+            )}
+            {confirmCancel && onDelete && initial && (
+              <div className="fixed inset-0 z-[70] flex items-center justify-center bg-stone-900/40 p-4" role="presentation" onMouseDown={() => setConfirmCancel(false)}>
+                <div role="alertdialog" aria-modal="true" aria-label="取消该排课" className="w-full max-w-md rounded-xl bg-white p-6 text-sm text-stone-700 shadow-xl" onMouseDown={(event) => event.stopPropagation()}>
+                  <h2 className="text-base font-semibold text-stone-900">取消该排课</h2>
+                  <p className="mt-2">「{templates.find((t) => t.id === initial.classId)?.name ?? "课程"}」{initial.date.slice(5)} {initial.start}–{initial.end} · {initial.instructor}</p>
+                  {plan.blocked.length ? (
+                    <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-amber-800">已有 {plan.blocked.length} 位学员签到或标记缺席，这节课已经上过，不能取消。</p>
+                  ) : plan.cancel.length ? (
+                    <>
+                      <p className="mt-3">以下 {plan.cancel.length} 位学员的预约将一并取消，课时包冻结的次数退回，并记入其操作记录：</p>
+                      <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto rounded-lg bg-stone-50 p-3">
+                        {plan.cancel.map((booking) => <li key={booking.id} className="flex justify-between gap-3"><span>{nameOf(booking.memberId, booking.member)}</span><span className="text-xs text-stone-500">{booking.benefit}</span></li>)}
+                      </ul>
+                    </>
+                  ) : <p className="mt-3 text-stone-500">这节课暂无预约。</p>}
+                  <div className="mt-5 flex justify-end gap-2">
+                    <button onClick={() => setConfirmCancel(false)} className="h-9 rounded-lg border border-stone-200 px-4 hover:bg-stone-50">返回</button>
+                    {!plan.blocked.length && <button onClick={() => { onDelete(initial.id); setConfirmCancel(false); onClose(); }} className="h-9 rounded-lg bg-rose-600 px-4 font-medium text-white hover:bg-rose-700">{plan.cancel.length ? `确认取消排课及 ${plan.cancel.length} 个预约` : "确认取消排课"}</button>}
+                  </div>
+                </div>
+              </div>
             )}
           </div>
           <div className="flex items-center gap-2">

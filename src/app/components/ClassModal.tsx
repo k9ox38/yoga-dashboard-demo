@@ -3,6 +3,8 @@ import { X, Trash2 } from "lucide-react";
 import type { ClassTemplate, ClassFormat } from "./data";
 import { DifficultyInput } from "./Difficulty";
 import { DEFAULT_DIFFICULTY } from "../lib/difficulty";
+import { useStore } from "../store-context";
+import { classCancellation } from "../lib/liveClasses";
 
 const FORMATS: ClassFormat[] = ["团课", "私教"];
 
@@ -21,12 +23,18 @@ type Props = {
   initial?: ClassTemplate | null;
   onClose: () => void;
   onSubmit: (values: ClassTemplate) => void;
-  onDelete?: (id: string) => void;
+  onDelete?: (id: string) => unknown;
 };
 
 export function ClassModal({ open, mode, initial, onClose, onSubmit, onDelete }: Props) {
   const [values, setValues] = useState<ClassTemplate>(empty);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // 删除课程 asks first: its classes go too, and their bookings are cancelled.
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const { sessions, reservations } = useStore();
+  const ownSessions = initial ? sessions.filter((session) => session.classId === initial.id) : [];
+  const plan = classCancellation(ownSessions.map((session) => session.id), reservations);
+  useEffect(() => { if (!open) setConfirmDelete(false); }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -119,9 +127,25 @@ export function ClassModal({ open, mode, initial, onClose, onSubmit, onDelete }:
         <div className="flex items-center justify-between px-6 py-4 border-t border-stone-200 bg-stone-50 rounded-b-2xl">
           <div>
             {mode === "edit" && onDelete && initial && (
-              <button onClick={() => { onDelete(initial.id); onClose(); }} className="h-9 px-3 rounded-lg text-rose-600 hover:bg-rose-50 text-sm flex items-center gap-1.5">
+              <button onClick={() => setConfirmDelete(true)} className="h-9 px-3 rounded-lg text-rose-600 hover:bg-rose-50 text-sm flex items-center gap-1.5">
                 <Trash2 className="w-4 h-4" /> 删除课程
               </button>
+            )}
+            {confirmDelete && onDelete && initial && (
+              <div className="fixed inset-0 z-[70] flex items-center justify-center bg-stone-900/40 p-4" role="presentation" onMouseDown={() => setConfirmDelete(false)}>
+                <div role="alertdialog" aria-modal="true" aria-label="删除课程" className="w-full max-w-md rounded-xl bg-white p-6 text-sm text-stone-700 shadow-xl" onMouseDown={(event) => event.stopPropagation()}>
+                  <h2 className="text-base font-semibold text-stone-900">删除课程「{initial.name}」</h2>
+                  {plan.blocked.length ? (
+                    <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-amber-800">它的排课中已有 {plan.blocked.length} 位学员签到或标记缺席，不能删除。</p>
+                  ) : (
+                    <p className="mt-3">{ownSessions.length ? `将同时取消它的 ${ownSessions.length} 节排课` : "该课程暂无排课"}{plan.cancel.length ? `，${plan.cancel.length} 个预约一并取消（课时包冻结的次数退回）` : ""}。</p>
+                  )}
+                  <div className="mt-5 flex justify-end gap-2">
+                    <button onClick={() => setConfirmDelete(false)} className="h-9 rounded-lg border border-stone-200 px-4 hover:bg-stone-50">返回</button>
+                    {!plan.blocked.length && <button onClick={() => { onDelete(initial.id); setConfirmDelete(false); onClose(); }} className="h-9 rounded-lg bg-rose-600 px-4 font-medium text-white hover:bg-rose-700">确认删除</button>}
+                  </div>
+                </div>
+              </div>
             )}
           </div>
           <div className="flex items-center gap-2">

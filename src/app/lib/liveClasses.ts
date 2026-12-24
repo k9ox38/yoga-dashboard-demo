@@ -229,3 +229,13 @@ export function checkInProgress(status: ClassStatus): CheckInProgress | null {
   const detail = [status.waiting ? `待签到 ${status.waiting}` : "", status.absent ? `未到 ${status.absent}` : ""].filter(Boolean).join(" · ");
   return { text: detail ? `${short} · ${detail}` : short, short, detail, pending: status.waiting > 0 };
 }
+
+/**
+ * What cancelling classes (取消该排课, or deleting a course with its classes) does to their bookings:
+ * those still 已确认 are cancelled with the class (seat freed, a held 1 次 returned). A class with
+ * anyone already 签到 or marked 未到 has taken place and can't be cancelled; `blocked` lists them.
+ */
+export function classCancellation<T extends Pick<Reservation, "sessionId" | "status">>(sessionIds: string[], reservations: T[]) {
+  const own = reservations.filter((item) => sessionIds.includes(item.sessionId));
+  return { cancel: own.filter((item) => item.status === "已确认"), blocked: own.filter((item) => item.status === "已签到" || item.status === "未到") };
+}

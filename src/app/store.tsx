@@ -22,7 +22,9 @@ import { addDays, localDate, localDateTime, localMinute } from "./lib/dates";
 import { computeMonthlyStatus } from "./lib/cardStatus";
 import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoReconRecord, type PayChannel } from "./lib/demoCommerce";
 import { alreadyBooked, applyBookingStatus, bookingActivity, canBookClass, cardForOrder, currentPassCard, chargeForBooking, grantCard, lastClassDate, memberActivity, passActivationText, refundCard, withOrderCards, withPassActivation, type BookingEligibility } from "./lib/memberCards";
-import { holdsSeat, seatsLeft } from "./lib/liveClasses";
+import { classCancellation, holdsSeat, seatsLeft } from "./lib/liveClasses";
+
+export type ClassCancelResult = { ok: true; cancelled: Reservation[] } | { ok: false; blocked: Reservation[] };
 import { classWithTime, orderActivity, profileChange, withBenefitLog, withPassUse, withSeedHistory, packLabel } from "./lib/memberLedger";
 import { SIGN_IN, changedFields, type AuditAction, type AuditEntry, type AuditObject } from "./lib/auditLog";
 import { DEMO_ACCOUNT, readSession } from "./lib/auth";
@@ -59,9 +61,11 @@ export type Store = {
   openEditInstructor: (i: Instructor) => void;
   closeModal: () => void;
   submitClass: (t: ClassTemplate) => void;
-  deleteClass: (id: string) => void;
+  /** Deletes a course with its classes, cancelling their bookings; refused when a class has already taken place (`blocked`). */
+  deleteClass: (id: string) => ClassCancelResult;
   submitSession: (s: ClassSession) => void;
-  deleteSession: (id: string) => void;
+  /** 取消该排课: cancels the class and its bookings still 已确认; refused when anyone was already signed in or marked 未到 (`blocked`). */
+  deleteSession: (id: string) => ClassCancelResult;
   submitInstructor: (i: Instructor) => void;
   deleteInstructor: (id: string) => void;
   toggleInstructorStatus: (id: string) => void;
@@ -175,6 +179,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (description) setMembers((prev) => prev.map((member) => member.id === order.memberId ? { ...member, activities: [createActivity({ description, actor: ORDER_ACTOR }), ...member.activities] } : member));
   };
 
+  // One booking's status change on its member: the held 1 次, 最近上课, a 待激活 pass, 操作记录 and
+  // 权益流水. `next` is all bookings after the change; `why` is added to the 操作记录 line.
+  const memberAfterBooking = (member: Member, target: Reservation, status: Reservation["status"], next: Reservation[], why = "") => {
+    // 签到 moves 最近上课 forward and starts a 待激活 pass; 撤销签到 or 取消 puts both back.
+    const moved = withPassActivation({
+      ...applyBookingStatus(member, target, target.status, status, packages),
+      lastClass: lastClassDate(seedLastClass.get(member.id), next, member.id),
+    }, next, packages);
+    const pass = passActivationText(member, moved);
+    const step = { description: `${bookingActivity(classWithTime(target), target.status, status, target.chargeValue)}${why}`, actor: "管理员", ref: target.id };
+    const note = { reason: step.description, actor: step.actor };
+    const logged = withBenefitLog(member, {
+      ...moved,
+      activities: [...(pass ? [createActivity({ description: pass, actor: "系统", ref: currentPassCard(moved.cards, packages)?.id })] : []), createActivity(step), ...member.activities],
+    }, packages, note);
+    const usesPass = target.benefit === "月卡权益" && (status === "已签到") !== (target.status === "已签到");
+    return usesPass ? withPassUse(logged, packages, status !== "已签到", note) : logged;
+  };
+  // Cancelling classes cancels the bookings still 已确认 in them, each as a manual 取消 would; a
+  // class someone was already signed in to (or marked 未到 at) has taken place and isn't cancelled.
+  const cancelClassBookings = (sessionIds: string[]) => {
+    const { cancel, blocked } = classCancellation(sessionIds, reservations);
+    if (blocked.length) return { ok: false as const, blocked };
+    const ids = new Set(cancel.map((item) => item.id));
+    const next = reservations.map((item) => ids.has(item.id) ? { ...item, status: "已取消" as const } : item);
+    setMembers((current) => current.map((member) => cancel
+      .filter((booking) => booking.memberId === member.id)
+      .reduce((acc, booking) => memberAfterBooking(acc, booking, "已取消", next, "，排课已取消"), member)));
+    setReservations((prev) => prev.map((item) => ids.has(item.id) ? { ...item, status: "已取消" } : item));
+    return { ok: true as const, cancelled: cancel };
+  };
+
   const value: Store = {
     templates,
     sessions,
@@ -272,9 +308,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     deleteClass: (id) => {
       const template = templates.find((t) => t.id === id);
       const scheduled = sessions.filter((s) => s.classId === id).length;
+      const result = cancelClassBookings(sessions.filter((s) => s.classId === id).map((s) => s.id));
+      if (!result.ok) return result;
       setTemplates((prev) => prev.filter((t) => t.id !== id));
       setSessions((prev) => prev.filter((s) => s.classId !== id));
-      if (template) audit("删除", "课程", id, `删除课程「${template.name}」${scheduled ? `及其 ${scheduled} 节排课` : ""}`, { before: { name: template.name, format: template.format, capacity: template.capacity } });
+      if (template) audit("删除", "课程", id, `删除课程「${template.name}」${scheduled ? `及其 ${scheduled} 节排课` : ""}${result.cancelled.length ? `，${result.cancelled.length} 位学员的预约已一并取消` : ""}`, { before: { name: template.name, format: template.format, capacity: template.capacity } });
+      return result;
     },
     submitSession: (s) => {
       const isEditing = sessions.some((session) => session.id === s.id);
@@ -292,8 +331,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     deleteSession: (id) => {
       const session = sessions.find((s) => s.id === id);
+      const result = cancelClassBookings([id]);
+      if (!result.ok) return result;
       setSessions((prev) => prev.filter((s) => s.id !== id));
-      if (session) audit("删除", "排课", id, `删除排课「${sessionLabel(session)}」`, { before: { classId: session.classId, instructor: session.instructor, date: session.date, start: session.start, room: session.room, booked: session.booked } });
+      if (session) audit("删除", "排课", id, `删除排课「${sessionLabel(session)}」${result.cancelled.length ? `，${result.cancelled.length} 位学员的预约已一并取消` : ""}`, { before: { classId: session.classId, instructor: session.instructor, date: session.date, start: session.start, room: session.room, booked: session.booked } });
+      return result;
     },
     openCreateInstructor: () => setModal({ kind: "instructor", editing: null }),
     openEditInstructor: (i) => setModal({ kind: "instructor", editing: i }),
@@ -457,23 +499,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // 恢复预约 takes a seat again, so it needs one free, and the member not booked in the class again since.
       if (!holdsSeat(target.status) && holdsSeat(status) && (isFull(target.sessionId) || alreadyBooked(target.memberId, target.sessionId, reservations, target.id))) return;
       const next = reservations.map((reservation) => reservation.id === id ? { ...reservation, status } : reservation);
-      setMembers((current) => current.map((member) => {
-        if (member.id !== target.memberId) return member;
-        // 签到 moves 最近上课 forward and starts a 待激活 pass; 撤销签到 or 取消 puts both back.
-        const moved = withPassActivation({
-          ...applyBookingStatus(member, target, target.status, status, packages),
-          lastClass: lastClassDate(seedLastClass.get(member.id), next, member.id),
-        }, next, packages);
-        const pass = passActivationText(member, moved);
-        const step = { description: bookingActivity(classWithTime(target), target.status, status, target.chargeValue), actor: "管理员", ref: target.id };
-        const note = { reason: step.description, actor: step.actor };
-        const logged = withBenefitLog(member, {
-          ...moved,
-          activities: [...(pass ? [createActivity({ description: pass, actor: "系统", ref: currentPassCard(moved.cards, packages)?.id })] : []), createActivity(step), ...member.activities],
-        }, packages, note);
-        const usesPass = target.benefit === "月卡权益" && (status === "已签到") !== (target.status === "已签到");
-        return usesPass ? withPassUse(logged, packages, status !== "已签到", note) : logged;
-      }));
+      setMembers((current) => current.map((member) => member.id === target.memberId ? memberAfterBooking(member, target, status, next) : member));
       setReservations((prev) => prev.map((reservation) => reservation.id === id ? { ...reservation, status } : reservation));
       const seat = Number(holdsSeat(status)) - Number(holdsSeat(target.status));
       if (seat) changeBooked(target.sessionId, seat);

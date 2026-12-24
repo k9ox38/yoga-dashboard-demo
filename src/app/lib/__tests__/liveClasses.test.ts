@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, instructors, packageProducts, reservations, type ClassSession, type Reservation } from "../../components/data";
 import { addDays, localDate } from "../dates";
-import { bookingsAhead, byClassTime, checkInProgress, endedWithWaiting, waitingBookings, canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
+import { bookingsAhead, byClassTime, checkInProgress, classCancellation, endedWithWaiting, waitingBookings, canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
 import { ALL_COACHES, coachRows, createSampleModel, type ReportFilter } from "../reportSamples";
 
 // Seed sessions and bookings are dated from the real today, so these tests are too.
@@ -273,5 +273,22 @@ describe("签到 progress on 概览 and 排课", () => {
     expect(checkInProgress(classStatus(s11, "9999-12-31 23:59", source()))).toEqual({ text: "待签到", short: "待签到", detail: "", pending: true });
     expect(checkInProgress(classStatus(s11, "9999-12-31 23:59", source(withStatus("r11", "已签到"))))).toMatchObject({ text: "已签到", pending: false });
     expect(checkInProgress(classStatus(s11, "9999-12-31 23:59", source(withStatus("r11", "未到"))))).toMatchObject({ text: "未到", pending: false });
+  });
+});
+
+describe("cancelling a class", () => {
+  it("cancels its bookings still 已确认 and leaves 已取消 ones alone", () => {
+    const plan = classCancellation(["s1"], reservations);
+    expect(plan.cancel.map((item) => item.member)).toEqual(["林晓", "孙菲", "叶青", "冯露"]);
+    expect(plan.blocked).toEqual([]);
+    // Several classes at once, as when a course is deleted: 吴桐's 未到 at s2 means it has taken place.
+    const both = classCancellation(["s1", "s2"], reservations);
+    expect(both.cancel.map((item) => item.id)).toEqual(["r1", "r12", "r13", "r14", "r15", "r16"]);
+    expect(both.blocked.map((item) => item.id)).toEqual(["r10"]);
+  });
+
+  it("is refused once anyone was signed in or marked 未到: the class has taken place", () => {
+    expect(classCancellation(["s1"], twoSignedIn()).blocked.map((item) => item.member)).toEqual(["林晓", "孙菲"]);
+    expect(classCancellation(["s2"], reservations).blocked.map((item) => item.member)).toEqual(["吴桐"]);
   });
 });
