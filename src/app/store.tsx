@@ -22,7 +22,7 @@ import { addDays, localDate, localDateTime, localMinute } from "./lib/dates";
 import { computeMonthlyStatus } from "./lib/cardStatus";
 import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoReconRecord, type PayChannel } from "./lib/demoCommerce";
 import { alreadyBooked, applyBookingStatus, bookingActivity, canBookClass, cardForOrder, currentPassCard, chargeForBooking, grantCard, lastClassDate, memberActivity, passActivationText, refundCard, withOrderCards, withPassActivation, type BookingEligibility } from "./lib/memberCards";
-import { bookingsAfterMove, classCancellation, classMoved, holdsSeat, seatsLeft } from "./lib/liveClasses";
+import { bookingsAfterMove, classCancellation, classMoved, coachUpcomingClasses, holdsSeat, seatsLeft } from "./lib/liveClasses";
 
 export type ClassCancelResult = { ok: true; cancelled: Reservation[] } | { ok: false; blocked: Reservation[] };
 import { classWithTime, orderActivity, profileChange, withBenefitLog, withPassUse, withSeedHistory, packLabel } from "./lib/memberLedger";
@@ -67,9 +67,12 @@ export type Store = {
   submitSession: (s: ClassSession) => { ok: boolean };
   /** 取消该排课: cancels the class and its bookings still 已确认; refused when anyone was already signed in or marked 未到 (`blocked`). */
   deleteSession: (id: string) => ClassCancelResult;
-  submitInstructor: (i: Instructor) => void;
-  deleteInstructor: (id: string) => void;
-  toggleInstructorStatus: (id: string) => void;
+  /** Saves a coach; switching one to 禁用 is refused (`ok: false`) while they have classes that haven't started. */
+  submitInstructor: (i: Instructor) => { ok: boolean };
+  /** Refused (`ok: false`) while the coach has classes that haven't started. */
+  deleteInstructor: (id: string) => { ok: boolean };
+  /** 停用 is refused (`ok: false`) while the coach has classes that haven't started; 启用 always works. */
+  toggleInstructorStatus: (id: string) => { ok: boolean };
   addMember: (member: Member) => void;
   updateMember: (id: string, changes: Partial<Member>) => void;
   addMemberActivity: (id: string, activity: Omit<MemberActivity, "id" | "time">) => void;
@@ -357,19 +360,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     openEditInstructor: (i) => setModal({ kind: "instructor", editing: i }),
     submitInstructor: (i) => {
       const before = instructors.find((x) => x.id === i.id);
+      // 停用 waits until the coach's upcoming classes are reassigned or cancelled.
+      if (before?.status === "启用" && i.status === "禁用" && coachUpcomingClasses(before.name, sessions, localDateTime()).length) return { ok: false as const };
       setInstructors((prev) => prev.some((x) => x.id === i.id)
         ? prev.map((x) => x.id === i.id ? { ...i, activities: [createInstructorActivity("编辑教练资料"), ...x.activities] } : x)
         : [...prev, { ...i, activities: [createInstructorActivity("新增教练档案"), ...i.activities] }]);
       if (!before) audit("创建", "教练", i.id, `新增教练「${i.name}」`, { after: { name: i.name, phone: i.phone, status: i.status } });
       else audit("更新", "教练", i.id, `编辑教练资料「${i.name}」`, changedFields(before, i, { name: "name", phone: "phone", bio: "bio", status: "status" }));
+      return { ok: true as const };
     },
     deleteInstructor: (id) => {
       const instructor = instructors.find((x) => x.id === id);
+      if (instructor && coachUpcomingClasses(instructor.name, sessions, localDateTime()).length) return { ok: false as const };
       setInstructors((prev) => prev.filter((x) => x.id !== id));
       if (instructor) audit("删除", "教练", id, `删除教练「${instructor.name}」`, { before: { name: instructor.name, phone: instructor.phone, status: instructor.status } });
+      return { ok: true as const };
     },
     toggleInstructorStatus: (id) => {
       const instructor = instructors.find((x) => x.id === id);
+      if (instructor?.status === "启用" && coachUpcomingClasses(instructor.name, sessions, localDateTime()).length) return { ok: false as const };
       setInstructors((prev) => prev.map((item) => item.id === id ? {
         ...item,
         status: item.status === "启用" ? "禁用" : "启用",
@@ -379,6 +388,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const next = instructor.status === "启用" ? "禁用" : "启用";
         audit("更新", "教练", id, `${next === "禁用" ? "停用" : "启用"}教练「${instructor.name}」`, { before: { status: instructor.status }, after: { status: next } });
       }
+      return { ok: true as const };
     },
     addMember: (member) => setMembers((prev) => [{ ...member, activities: [{ ...createActivity({ description: "登记会员资料", actor: "管理员" }), after: { 姓名: member.name, 手机号: member.phone } }, ...member.activities] }, ...prev]),
     updateMember: (id, changes) =>

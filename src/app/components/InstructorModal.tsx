@@ -2,6 +2,9 @@ import { useEffect, useState, useRef } from "react";
 import { X, Trash2, Plus } from "lucide-react";
 import type { Instructor } from "./data";
 import { SelectMenu } from "./SelectMenu";
+import { useStore } from "../store-context";
+import { coachUpcomingClasses } from "../lib/liveClasses";
+import { localDateTime } from "../lib/dates";
 
 const PRESET_SPECIALTIES = [
   "哈他", "流瑜伽", "阴瑜伽", "阿斯汤加",
@@ -25,12 +28,16 @@ type Props = {
   initial?: Instructor | null;
   onClose: () => void;
   onSubmit: (values: Instructor) => void;
-  onDelete?: (id: string) => void;
+  onDelete?: (id: string) => unknown;
 };
 
 export function InstructorModal({ open, mode, initial, onClose, onSubmit, onDelete }: Props) {
   const [values, setValues] = useState<Instructor>(empty);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // A coach with classes that haven't started can't be switched to 禁用 or deleted yet.
+  const { sessions } = useStore();
+  const pending = initial ? coachUpcomingClasses(initial.name, sessions, localDateTime()) : [];
+  const stopping = mode === "edit" && initial?.status === "启用" && values.status === "禁用";
   const [customInput, setCustomInput] = useState("");
   const customRef = useRef<HTMLInputElement>(null);
 
@@ -67,6 +74,7 @@ export function InstructorModal({ open, mode, initial, onClose, onSubmit, onDele
     const e: Record<string, string> = {};
     if (!values.name.trim())  e.name  = "请输入姓名";
     if (!values.phone.trim()) e.phone = "请输入手机号";
+    if (stopping && pending.length) e.status = `还有 ${pending.length} 节未开始的排课，请先在排课中改派或取消，再停用`;
     setErrors(e);
     if (Object.keys(e).length > 0) return;
     onSubmit({ ...values, id: values.id || `i_${Date.now()}` });
@@ -187,19 +195,23 @@ export function InstructorModal({ open, mode, initial, onClose, onSubmit, onDele
           </Field>
 
           <Field label="状态">
-            <SelectMenu value={values.status} onValueChange={(v) => set("status", v as Instructor["status"])} className={inputCls()}>
+            <SelectMenu value={values.status} onValueChange={(v) => { set("status", v as Instructor["status"]); setErrors((prev) => ({ ...prev, status: "" })); }} className={inputCls()}>
               <option value="启用">启用</option>
               <option value="禁用">禁用</option>
             </SelectMenu>
+            {(errors.status || (stopping && pending.length > 0)) && <div className="mt-1 text-xs text-rose-600">{errors.status || `还有 ${pending.length} 节未开始的排课，请先在排课中改派或取消，再停用`}</div>}
           </Field>
         </div>
 
         <div className="flex items-center justify-between px-6 py-4 border-t border-stone-200 bg-stone-50 rounded-b-2xl shrink-0">
           <div>
             {mode === "edit" && onDelete && initial && (
-              <button onClick={() => { onDelete(initial.id); onClose(); }} className="h-9 px-3 rounded-lg text-rose-600 hover:bg-rose-50 text-sm flex items-center gap-1.5">
+              <button onClick={() => { if (pending.length) { setErrors((prev) => ({ ...prev, delete: `还有 ${pending.length} 节未开始的排课，请先改派或取消，再删除` })); return; } onDelete(initial.id); onClose(); }} className="h-9 px-3 rounded-lg text-rose-600 hover:bg-rose-50 text-sm flex items-center gap-1.5">
                 <Trash2 className="w-4 h-4" /> 删除教练
               </button>
+            )}
+            {errors.delete && (
+              <div className="mt-1 max-w-[16rem] text-xs text-rose-600">{errors.delete}</div>
             )}
           </div>
           <div className="flex items-center gap-2">

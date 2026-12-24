@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate } from "react-router";
+import { Link, Navigate, useNavigate } from "react-router";
 import {
   CalendarCheck,
   CalendarPlus,
@@ -15,6 +15,8 @@ import {
   X,
 } from "lucide-react";
 import { useStore } from "../store-context";
+import { coachUpcomingClasses } from "../lib/liveClasses";
+import { localDateTime } from "../lib/dates";
 import type { ClassSession } from "./data";
 import { Button } from "./ui/button";
 import { DateRangePicker } from "./DatePicker";
@@ -36,6 +38,7 @@ export function InstructorDetail({ instructorId }: { instructorId: string }) {
     toggleInstructorStatus,
   } = useStore();
   const instructor = instructors.find((item) => item.id === instructorId);
+  const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>("近期排课");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -65,6 +68,9 @@ export function InstructorDetail({ instructorId }: { instructorId: string }) {
   const futureSevenDays = upcoming.filter((session) => session.date <= sevenDayKey);
   const formatOf = (session: ClassSession) => templates.find((template) => template.id === session.classId)?.format ?? "团课";
   const classNameOf = (session: ClassSession) => templates.find((template) => template.id === session.classId)?.name ?? "未关联课程";
+  // 停用 waits until these are reassigned to another coach or cancelled.
+  const pendingClasses = instructor ? coachUpcomingClasses(instructor.name, sessions, localDateTime()) : [];
+  const blockedStop = instructor?.status === "启用" && pendingClasses.length > 0;
   const bookedOf = (session: ClassSession) => Math.max(session.booked, reservations.filter((reservation) => reservation.sessionId === session.id && reservation.status !== "已取消").length);
   const teachingTypes = Array.from(new Set(instructorSessions.map(formatOf)));
   const upcomingWithoutNext = upcoming.filter((session) => session.id !== nextSession?.id);
@@ -142,7 +148,12 @@ export function InstructorDetail({ instructorId }: { instructorId: string }) {
         {tab === "操作记录" && <div className="p-6">{instructor.activities.length ? <div className="space-y-0">{instructor.activities.map((activity, index) => <div key={activity.id} className="relative flex gap-4 pb-7 last:pb-0"><div className="relative flex w-3 justify-center"><span className={`mt-1.5 size-2.5 rounded-full ${index === 0 ? "bg-emerald-600" : "bg-stone-300"}`} />{index < instructor.activities.length - 1 && <span className="absolute bottom-0 top-4 w-px bg-stone-200" />}</div><div><div className="text-sm font-medium text-stone-800">{activity.description}</div><div className="mt-1 text-xs text-stone-400">{activity.time} · {activity.actor}</div></div></div>)}</div> : <div className="py-12 text-center text-sm text-stone-400">暂无操作记录</div>}</div>}
       </section>
 
-      {confirmStatus && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-stone-900/40 p-4" onMouseDown={() => setConfirmStatus(false)}><div role="alertdialog" aria-modal="true" className="w-full max-w-md rounded-2xl bg-white shadow-xl" onMouseDown={(event) => event.stopPropagation()}><div className="flex items-start justify-between border-b border-stone-100 p-5"><div><div className="font-semibold text-stone-900">{instructor.status === "启用" ? "停用教练" : "启用教练"}</div><div className="mt-1 text-xs text-stone-500">请确认本次状态变更</div></div><Button variant="ghost" size="icon" className="size-8" onClick={() => setConfirmStatus(false)}><X className="size-4" /></Button></div><div className="p-5"><div className="flex gap-3 rounded-lg bg-rose-50 p-4 text-sm leading-6 text-rose-800"><UserRoundX className="mt-1 size-5 shrink-0" /><span>停用前需先处理待上课场次，历史授课与预约记录保留</span></div></div><div className="flex justify-end gap-3 border-t border-stone-100 p-5"><Button variant="outline" onClick={() => setConfirmStatus(false)}>取消</Button><Button className={instructor.status === "启用" ? "bg-rose-600 text-white hover:bg-rose-700" : "bg-emerald-600 text-white hover:bg-emerald-700"} onClick={changeStatus}>确认{instructor.status === "启用" ? "停用" : "启用"}</Button></div></div></div>}
+      {confirmStatus && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-stone-900/40 p-4" onMouseDown={() => setConfirmStatus(false)}><div role="alertdialog" aria-modal="true" className="w-full max-w-md rounded-2xl bg-white shadow-xl" onMouseDown={(event) => event.stopPropagation()}><div className="flex items-start justify-between border-b border-stone-100 p-5"><div><div className="font-semibold text-stone-900">{instructor.status === "启用" ? "停用教练" : "启用教练"}</div><div className="mt-1 text-xs text-stone-500">请确认本次状态变更</div></div><Button variant="ghost" size="icon" className="size-8" onClick={() => setConfirmStatus(false)}><X className="size-4" /></Button></div>{blockedStop ? <div className="p-5"><div className="rounded-lg bg-amber-50 p-4 text-sm leading-6 text-amber-800">{instructor.name}还有 {pendingClasses.length} 节未开始的排课，停用前请先改派给其他教练或取消：</div>
+          <ul className="mt-3 max-h-56 space-y-1 overflow-y-auto">{pendingClasses.map((session) => <li key={session.id}><button type="button" onClick={() => { setConfirmStatus(false); openEditSession(session); }} className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-stone-50"><span className="text-stone-800">{session.date.slice(5)} {session.start} · {classNameOf(session)}</span><span className="text-xs text-emerald-700">已约 {bookedOf(session)} · 改派 ›</span></button></li>)}</ul></div>
+          : <div className="p-5"><div className="flex gap-3 rounded-lg bg-rose-50 p-4 text-sm leading-6 text-rose-800"><UserRoundX className="mt-1 size-5 shrink-0" /><span>{instructor.status === "启用" ? "已无待上课场次；停用后不在小程序展示，历史授课与预约记录保留" : "启用后恢复在小程序展示，可再为其排课"}</span></div></div>}
+          <div className="flex justify-end gap-3 border-t border-stone-100 p-5"><Button variant="outline" onClick={() => setConfirmStatus(false)}>取消</Button>{blockedStop
+            ? <Button className="bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => { setConfirmStatus(false); navigate("/schedule"); }}>去排课</Button>
+            : <Button className={instructor.status === "启用" ? "bg-rose-600 text-white hover:bg-rose-700" : "bg-emerald-600 text-white hover:bg-emerald-700"} onClick={changeStatus}>确认{instructor.status === "启用" ? "停用" : "启用"}</Button>}</div></div></div>}
     </div>
   );
 }

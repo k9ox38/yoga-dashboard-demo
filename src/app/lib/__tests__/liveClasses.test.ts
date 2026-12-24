@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, instructors, packageProducts, reservations, type ClassSession, type Reservation } from "../../components/data";
 import { addDays, localDate } from "../dates";
-import { bookingsAfterMove, bookingsAhead, byClassTime, checkInProgress, classCancellation, classMoved, endedWithWaiting, waitingBookings, canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
+import { bookingsAfterMove, bookingsAhead, byClassTime, checkInProgress, classCancellation, classMoved, coachUpcomingClasses, endedWithWaiting, waitingBookings, canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
 import { ALL_COACHES, coachRows, createSampleModel, type ReportFilter } from "../reportSamples";
 
 // Seed sessions and bookings are dated from the real today, so these tests are too.
@@ -311,5 +311,21 @@ describe("moving a class", () => {
     const r1 = after.find((booking) => booking.id === "r1")!;
     expect(canMarkAbsent(r1, at("08:30"))).toBe(false);
     expect(canMarkAbsent(r1, `${addDays(today, 1)} 09:00`)).toBe(true);
+  });
+});
+
+describe("a coach's upcoming classes (停用 waits for them)", () => {
+  it("lists the classes that haven't started, soonest first", () => {
+    for (const coach of ["吴安雅", "陈丽", "谭美", "拉吉"]) {
+      const upcoming = coachUpcomingClasses(coach, classSessions, noon);
+      const expected = classSessions.filter((item) => item.instructor === coach && `${item.date} ${item.start}` > noon);
+      expect(upcoming.map((item) => item.id).sort(), coach).toEqual(expected.map((item) => item.id).sort());
+      const times = upcoming.map((item) => `${item.date} ${item.start}`);
+      expect(times, coach).toEqual([...times].sort());
+    }
+    // 陈丽's 09:30 class today has started by noon, so it no longer holds her up.
+    expect(coachUpcomingClasses("陈丽", classSessions, noon).some((item) => item.id === "s2")).toBe(false);
+    expect(coachUpcomingClasses("陈丽", classSessions, at("09:00")).some((item) => item.id === "s2")).toBe(true);
+    expect(coachUpcomingClasses("苏菲娅", classSessions, noon)).toEqual([]);
   });
 });

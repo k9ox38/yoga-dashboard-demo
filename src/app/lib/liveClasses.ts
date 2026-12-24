@@ -251,3 +251,11 @@ export const classMoved = (before: Pick<ClassSession, "date" | "start" | "classI
 export function bookingsAfterMove<T extends Pick<Reservation, "sessionId" | "date" | "time" | "className">>(reservations: T[], session: Pick<ClassSession, "id" | "date" | "start">, className: string): T[] {
   return reservations.map((item) => item.sessionId === session.id ? { ...item, date: session.date, time: session.start, className } : item);
 }
+
+/**
+ * A coach's classes that haven't started yet, soonest first. A coach can't be 停用 or deleted while
+ * they have any: the classes would stay bookable under a coach the reports no longer count.
+ */
+export const coachUpcomingClasses = (coach: string, sessions: ClassSession[], now: string) => sessions
+  .filter((session) => session.instructor === coach && !hasStarted(session, now))
+  .sort((a, b) => `${a.date} ${a.start}`.localeCompare(`${b.date} ${b.start}`));
