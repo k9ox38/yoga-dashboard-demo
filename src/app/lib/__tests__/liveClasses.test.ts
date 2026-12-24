@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, instructors, packageProducts, reservations, type ClassSession, type Reservation } from "../../components/data";
 import { addDays, localDate } from "../dates";
-import { bookingsAhead, byClassTime, checkInProgress, classCancellation, endedWithWaiting, waitingBookings, canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
+import { bookingsAfterMove, bookingsAhead, byClassTime, checkInProgress, classCancellation, classMoved, endedWithWaiting, waitingBookings, canCheckIn, canMarkAbsent, classStatus, classesOn, holdsSeat, seatsLeft, sessionsToBook } from "../liveClasses";
 import { ALL_COACHES, coachRows, createSampleModel, type ReportFilter } from "../reportSamples";
 
 // Seed sessions and bookings are dated from the real today, so these tests are too.
@@ -290,5 +290,26 @@ describe("cancelling a class", () => {
   it("is refused once anyone was signed in or marked 未到: the class has taken place", () => {
     expect(classCancellation(["s1"], twoSignedIn()).blocked.map((item) => item.member)).toEqual(["林晓", "孙菲"]);
     expect(classCancellation(["s2"], reservations).blocked.map((item) => item.member)).toEqual(["吴桐"]);
+  });
+});
+
+describe("moving a class", () => {
+  it("counts a new date, start or course as a move, not a new coach or room", () => {
+    const s1 = session("s1");
+    expect(classMoved(s1, { ...s1, start: "09:00" })).toBe(true);
+    expect(classMoved(s1, { ...s1, date: addDays(s1.date, 1) })).toBe(true);
+    expect(classMoved(s1, { ...s1, classId: "t2" })).toBe(true);
+    expect(classMoved(s1, { ...s1, instructor: "陈丽", room: "C 馆" } as ClassSession)).toBe(false);
+  });
+
+  it("moves the class's bookings to its new date, time and name, and no others", () => {
+    const moved = { ...session("s1"), date: addDays(today, 1), start: "09:00" };
+    const after = bookingsAfterMove(reservations, moved, "晨间流动");
+    for (const item of after.filter((booking) => booking.sessionId === "s1")) expect(item, item.id).toMatchObject({ date: addDays(today, 1), time: "09:00", className: "晨间流动" });
+    expect(after.filter((booking) => booking.sessionId !== "s1")).toEqual(reservations.filter((booking) => booking.sessionId !== "s1"));
+    // So 签到 and 缺席 follow the new time.
+    const r1 = after.find((booking) => booking.id === "r1")!;
+    expect(canMarkAbsent(r1, at("08:30"))).toBe(false);
+    expect(canMarkAbsent(r1, `${addDays(today, 1)} 09:00`)).toBe(true);
   });
 });

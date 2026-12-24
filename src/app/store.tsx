@@ -22,7 +22,7 @@ import { addDays, localDate, localDateTime, localMinute } from "./lib/dates";
 import { computeMonthlyStatus } from "./lib/cardStatus";
 import { demoOrders, demoReconRecords, nextOrderNo, type DemoOrder, type DemoReconRecord, type PayChannel } from "./lib/demoCommerce";
 import { alreadyBooked, applyBookingStatus, bookingActivity, canBookClass, cardForOrder, currentPassCard, chargeForBooking, grantCard, lastClassDate, memberActivity, passActivationText, refundCard, withOrderCards, withPassActivation, type BookingEligibility } from "./lib/memberCards";
-import { classCancellation, holdsSeat, seatsLeft } from "./lib/liveClasses";
+import { bookingsAfterMove, classCancellation, classMoved, holdsSeat, seatsLeft } from "./lib/liveClasses";
 
 export type ClassCancelResult = { ok: true; cancelled: Reservation[] } | { ok: false; blocked: Reservation[] };
 import { classWithTime, orderActivity, profileChange, withBenefitLog, withPassUse, withSeedHistory, packLabel } from "./lib/memberLedger";
@@ -63,7 +63,8 @@ export type Store = {
   submitClass: (t: ClassTemplate) => void;
   /** Deletes a course with its classes, cancelling their bookings; refused when a class has already taken place (`blocked`). */
   deleteClass: (id: string) => ClassCancelResult;
-  submitSession: (s: ClassSession) => void;
+  /** Saves a class; moving one moves its bookings, and is refused (`ok: false`) once it has taken place. */
+  submitSession: (s: ClassSession) => { ok: boolean };
   /** 取消该排课: cancels the class and its bookings still 已确认; refused when anyone was already signed in or marked 未到 (`blocked`). */
   deleteSession: (id: string) => ClassCancelResult;
   submitInstructor: (i: Instructor) => void;
@@ -318,16 +319,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     submitSession: (s) => {
       const isEditing = sessions.some((session) => session.id === s.id);
       const previous = sessions.find((session) => session.id === s.id);
+      const className = templates.find((template) => template.id === s.classId)?.name ?? "课程";
+      // Moving a class moves its bookings with it; a class that has taken place keeps its time.
+      const moved = previous && classMoved(previous, s);
+      if (moved && classCancellation([s.id], reservations).blocked.length) return { ok: false as const };
+      const booked = moved ? reservations.filter((item) => item.sessionId === s.id && item.status === "已确认") : [];
       const fields = { instructor: "instructor", room: "room", date: "date", start: "start", end: "end", isVisible: "isVisible", difficulty: "difficulty" } as const;
       const change = previous && changedFields(previous, s, fields);
       if (!previous) audit("创建", "排课", s.id, `创建排课「${sessionLabel(s)}」`, { after: { classId: s.classId, instructor: s.instructor, date: s.date, start: s.start, end: s.end, room: s.room } });
-      else if (change) audit("更新", "排课", s.id, `更新排课「${sessionLabel(s)}」`, change);
+      else if (change) audit("更新", "排课", s.id, `更新排课「${sessionLabel(s)}」${booked.length ? `，${booked.length} 位学员的预约已同步调整` : ""}`, change);
       setSessions((prev) => isEditing ? prev.map((session) => session.id === s.id ? s : session) : [...prev, s]);
-      const className = templates.find((template) => template.id === s.classId)?.name ?? "课程";
+      if (moved && previous) {
+        setReservations((prev) => bookingsAfterMove(prev, s, className));
+        const from = `${previous.date.slice(5)} ${previous.start}`;
+        const to = `${s.date.slice(5)} ${s.start}`;
+        const what = previous.classId === s.classId ? className : `${templates.find((template) => template.id === previous.classId)?.name ?? "课程"} → ${className}`;
+        setMembers((current) => current.map((member) => {
+          const own = booked.filter((booking) => booking.memberId === member.id);
+          return own.length ? { ...member, activities: [...own.map((booking) => createActivity({ description: `课程时间调整：${what}（${from} → ${to}）`, actor: "管理员", ref: booking.id })), ...member.activities] } : member;
+        }));
+      }
       setInstructors((prev) => prev.map((instructor) => instructor.name === s.instructor ? {
         ...instructor,
         activities: [createInstructorActivity(`${isEditing ? "更新" : "新增"}排课：${className}`), ...instructor.activities],
       } : instructor));
+      return { ok: true as const };
     },
     deleteSession: (id) => {
       const session = sessions.find((s) => s.id === id);

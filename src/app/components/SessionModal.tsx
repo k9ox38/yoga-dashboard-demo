@@ -12,7 +12,7 @@ import { DifficultyInput } from "./Difficulty";
 import { durationMinutes, formatDuration, shiftEnd } from "../lib/time";
 import { DEFAULT_DIFFICULTY, difficultyLabel } from "../lib/difficulty";
 import { localDateTime, localMinute } from "../lib/dates";
-import { canCheckIn, canMarkAbsent, classCancellation } from "../lib/liveClasses";
+import { canCheckIn, canMarkAbsent, classCancellation, classMoved } from "../lib/liveClasses";
 
 function makeEmpty(): ClassSession {
   return {
@@ -48,6 +48,8 @@ export function SessionModal({ open, mode, initial, templates, instructors, onCl
   const { reservations, members } = useStore();
   const plan = initial?.id ? classCancellation([initial.id], reservations) : { cancel: [], blocked: [] };
   const nameOf = (memberId: string, fallback: string) => members.find((member) => member.id === memberId)?.name ?? fallback;
+  // Editing the date, start or course moves the class: its bookings go with it.
+  const moving = mode === "edit" && Boolean(initial?.id) && !!initial && classMoved(initial, values);
   useEffect(() => { if (!open) setConfirmCancel(false); }, [open]);
 
   useEffect(() => {
@@ -81,6 +83,8 @@ export function SessionModal({ open, mode, initial, templates, instructors, onCl
     if (!values.classId) e.classId = "请选择课程";
     if (!values.date)    e.date    = "请选择日期";
     if (values.start >= values.end) e.end = "结束时间需晚于开始时间";
+    // A class someone was already signed in to (or marked 未到 at) has taken place: its time stays.
+    if (moving && plan.blocked.length) e.date = "这节课已有学员签到或标记缺席，不能修改日期、时间或课程";
     setErrors(e);
     if (Object.keys(e).length > 0) return;
     onSubmit({ ...values, id: values.id || `s_${Date.now()}` });
@@ -153,6 +157,9 @@ export function SessionModal({ open, mode, initial, templates, instructors, onCl
           </div>
           {classLength !== null && !errors.end && (
             <p className="-mt-3 text-xs text-stone-500">课程时长 {formatDuration(classLength)}</p>
+          )}
+          {moving && !plan.blocked.length && plan.cancel.length > 0 && (
+            <p className="-mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">已预约的 {plan.cancel.length} 位学员将同步调整到新的时间，并记入其操作记录。</p>
           )}
 
           <div>

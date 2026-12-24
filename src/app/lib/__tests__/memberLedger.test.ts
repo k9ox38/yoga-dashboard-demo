@@ -159,6 +159,12 @@ describe("adjusting a 小班课时包's count", () => {
   });
 });
 
+describe("a class moved by staff", () => {
+  it("is filed in 审计日志 as an update to the booking", () => {
+    expect(classifyActivity("课程时间调整：力量塑形（12-26 18:00 → 12-26 20:00）")).toEqual(["更新", "预约"]);
+  });
+});
+
 describe("two packs of the same product", () => {
   const md = (day: string) => day.slice(5, 10);
 

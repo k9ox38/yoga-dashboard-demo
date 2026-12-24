@@ -239,3 +239,15 @@ export function classCancellation<T extends Pick<Reservation, "sessionId" | "sta
   const own = reservations.filter((item) => sessionIds.includes(item.sessionId));
   return { cancel: own.filter((item) => item.status === "已确认"), blocked: own.filter((item) => item.status === "已签到" || item.status === "未到") };
 }
+
+/** Whether an edit moves a class in time or to another course: what its bookings carry a copy of. */
+export const classMoved = (before: Pick<ClassSession, "date" | "start" | "classId">, after: Pick<ClassSession, "date" | "start" | "classId">) =>
+  before.date !== after.date || before.start !== after.start || before.classId !== after.classId;
+
+/**
+ * A class's bookings after it is moved: each keeps a copy of the class's date, start time and name,
+ * so they follow it, and 预约管理, 签到 and 缺席 go by the new time. Other bookings are unchanged.
+ */
+export function bookingsAfterMove<T extends Pick<Reservation, "sessionId" | "date" | "time" | "className">>(reservations: T[], session: Pick<ClassSession, "id" | "date" | "start">, className: string): T[] {
+  return reservations.map((item) => item.sessionId === session.id ? { ...item, date: session.date, time: session.start, className } : item);
+}
