@@ -1,7 +1,7 @@
 import { AlertTriangle, ArrowLeftRight, Clock, Receipt, RotateCcw } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { DemoOrder, DemoReconRecord } from "../../lib/demoCommerce";
-import { orderTodos, pendingRecon, type PrepaidBalance, type PrepaidMember } from "../../lib/reportMetrics";
+import { orderTodos, passCardsNote, pendingRecon, type PrepaidBalance, type PrepaidMember } from "../../lib/reportMetrics";
 import { unreconciledOrders } from "../../lib/reconciliation";
 import { rangeDays } from "../../lib/reportPeriods";
 import type { DayRecognition } from "../../lib/recognition";
@@ -228,7 +228,7 @@ function PrepaidBreakdown({ report, onMembers }: { report: RevenueReport; onMemb
         </div>
         <div className="mt-3 space-y-1.5 text-xs text-stone-600">
           <div className="flex justify-between gap-3"><span className="flex items-center gap-1.5"><i className="size-2.5 rounded-sm bg-amber-600" />私教剩余 {prepaid.privateSessions} 节</span><span className="tabular-nums">{yuan(prepaid.privateValue)}</span></div>
-          <div className="flex justify-between gap-3"><span className="flex items-center gap-1.5"><i className="size-2.5 rounded-sm bg-emerald-700" />月卡 / 季卡 {prepaid.activePasses} 张未用天数</span><span className="tabular-nums">{yuan(prepaid.passValue)}</span></div>
+          <div className="flex justify-between gap-3"><span className="min-w-0"><span className="flex items-center gap-1.5"><i className="size-2.5 shrink-0 rounded-sm bg-emerald-700" />月卡 / 季卡 {prepaid.activePasses} 张未用天数</span>{passCardsNote(prepaid) && <span className="block pl-4 text-stone-400">{passCardsNote(prepaid).slice(1, -1)}</span>}</span><span className="tabular-nums">{yuan(prepaid.passValue)}</span></div>
           <div className="flex justify-between gap-3"><span className="flex items-center gap-1.5"><i className="size-2.5 rounded-sm bg-emerald-400" />小班课时包剩余 {prepaid.packSessions} 节</span><span className="tabular-nums">{yuan(prepaid.packValue)}</span></div>
         </div>
         <Insight>{report.prepaidMonths == null ? `预收余额中私教占 ${privateShare}%` : `预收余额约等于 ${report.prepaidMonths} 个月的消课确认收入，其中私教占 ${privateShare}%`}，需要排够私教课，会员才能在有效期内用完。</Insight>

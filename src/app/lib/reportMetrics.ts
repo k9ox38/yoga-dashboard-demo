@@ -225,7 +225,10 @@ export type PrepaidBalance = {
   total: number;
   privateSessions: number;
   privateValue: number;
+  /** Pass cards holding value: terms in effect, plus those waiting to start (pending) and bought ahead (renewal). */
   activePasses: number;
+  pendingPasses: number;
+  renewalPasses: number;
   passValue: number;
   /** Unused classes on 小班课 class packs (可用 + 预约冻结). */
   packSessions: number;
@@ -244,6 +247,9 @@ export type PrepaidMember = {
   passPending: boolean;
   /** Pass cards holding value: the current term, a renewal bought ahead, or one waiting to start. */
   passCards: number;
+  /** Of those, cards not activated yet (待激活) and terms bought ahead that start after today (续期). */
+  passPendingCards: number;
+  passRenewalCards: number;
   passValue: number;
   packSessions: number;
   /** Unrounded, like privateValue. */
@@ -270,6 +276,8 @@ export function prepaidByMember(members: Member[], packages: PackageProduct[], t
       let passPending = false;
       let passName: string | undefined;
       let passCardCount = 0;
+      let passPendingCards = 0;
+      let passRenewalCards = 0;
       // Each pass card is valued over its own window, so a renewal that starts when the current
       // pass ends counts in full. Refunded, expired and frozen passes count for nothing.
       const passCards = member.cards
@@ -280,11 +288,14 @@ export function prepaidByMember(members: Member[], packages: PackageProduct[], t
         if (!pass?.validDays) continue;
         if (!card.activatedAt) {
           passPending = true;
+          passPendingCards += 1;
           passValue += pass.price;
         } else if (!card.frozen && card.expireAt && card.expireAt >= today) {
           const days = Math.min(pass.validDays, daysBetween(today, card.expireAt) + 1);
           passDaysLeft = (passDaysLeft ?? 0) + days;
           passValue += (pass.price * days) / pass.validDays;
+          // A term runs validDays days ending on expireAt; one starting after today was bought ahead.
+          if (addDays(card.expireAt, -(pass.validDays - 1)) > today) passRenewalCards += 1;
         } else continue;
         passName ??= pass.name;
         passCardCount += 1;
@@ -299,7 +310,7 @@ export function prepaidByMember(members: Member[], packages: PackageProduct[], t
         packValue += (pack.price / pack.sessions) * left;
       }
       if (!privateSessions && !passName && !packSessions) return [];
-      return [{ id: member.id, name: member.name, privateSessions, privateValue, passName, passDaysLeft, passPending, passCards: passCardCount, passValue, packSessions, packValue, total: privateValue + passValue + packValue }];
+      return [{ id: member.id, name: member.name, privateSessions, privateValue, passName, passDaysLeft, passPending, passCards: passCardCount, passPendingCards, passRenewalCards, passValue, packSessions, packValue, total: privateValue + passValue + packValue }];
     })
     .sort((a, b) => b.total - a.total);
 }
@@ -309,6 +320,15 @@ export function prepaidByMember(members: Member[], packages: PackageProduct[], t
  * (可用 + 预约冻结) at their pack's unit price, plus the unused share of active passes
  * (pending-activation passes count in full).
  */
+/**
+ * What the 月卡 / 季卡 count includes beyond passes in effect today, e.g. "（含待激活 4 · 续期 1）", so it
+ * doesn't read as more than 会员管理's 有效月卡. Empty when it is only passes in effect.
+ */
+export function passCardsNote(prepaid: Pick<PrepaidBalance, "pendingPasses" | "renewalPasses">): string {
+  const parts = [prepaid.pendingPasses ? `待激活 ${prepaid.pendingPasses}` : "", prepaid.renewalPasses ? `续期 ${prepaid.renewalPasses}` : ""].filter(Boolean);
+  return parts.length ? `（含${parts.join(" · ")}）` : "";
+}
+
 export function prepaidBalance(members: Member[], packages: PackageProduct[], today: string = localDate()): PrepaidBalance {
   const rows = prepaidByMember(members, packages, today);
   const privateValue = Math.round(rows.reduce((sum, row) => sum + row.privateValue, 0));
@@ -320,6 +340,8 @@ export function prepaidBalance(members: Member[], packages: PackageProduct[], to
     privateValue,
     // Cards, not members: a member with a renewal bought ahead holds two.
     activePasses: rows.reduce((sum, row) => sum + row.passCards, 0),
+    pendingPasses: rows.reduce((sum, row) => sum + row.passPendingCards, 0),
+    renewalPasses: rows.reduce((sum, row) => sum + row.passRenewalCards, 0),
     passValue,
     packSessions: rows.reduce((sum, row) => sum + row.packSessions, 0),
     packValue,

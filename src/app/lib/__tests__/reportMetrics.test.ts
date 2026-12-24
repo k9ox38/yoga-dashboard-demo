@@ -17,6 +17,7 @@ import {
   lowestUpcomingFill,
   pendingRecon,
   periodRange,
+  passCardsNote,
   prepaidBalance,
   recentWeekLabels,
   recentlyActiveMembers,
@@ -236,5 +237,30 @@ describe("偏低: upcoming classes well below the week's booking rate", () => {
     const hidden = rows.map((row) => (row.id === "s6" ? { ...row, isVisible: false } : row));
     expect(lowFillClasses(hidden, at("06:00")).ids.has("s6")).toBe(false);
     expect([...lowFillClasses(rows, at("06:00")).ids].every((id) => rows.find((row) => row.id === id)?.format === "团课")).toBe(true);
+  });
+});
+
+describe("the 月卡 / 季卡 count in 预收余额", () => {
+  it("splits into passes in effect today, cards waiting to start (待激活) and terms bought ahead (续期)", () => {
+    const today = localDate();
+    const seeded = withOrderCards(members, demoOrders, packageProducts, today);
+    const balance = prepaidBalance(seeded, packageProducts, today);
+    const isPass = (id: string) => packageProducts.find((item) => item.id === id)?.type === "pass";
+    const passCards = seeded.flatMap((member) => member.cards.filter((card) => isPass(card.packageId) && !card.refunded));
+    expect(balance.pendingPasses).toBe(passCards.filter((card) => !card.activatedAt).length);
+    // Every 续期 card starts after today; the rest are in effect now, one per member, as 会员管理's 有效月卡 counts them.
+    const inEffect = seeded.filter((member) => member.cards.some((card) => {
+      const pass = packageProducts.find((item) => item.id === card.packageId);
+      return pass?.type === "pass" && pass.validDays && !card.refunded && !card.frozen && card.activatedAt && card.expireAt
+        && card.expireAt >= today && addDays(card.expireAt, -(pass.validDays - 1)) <= today;
+    })).length;
+    expect(balance.activePasses - balance.pendingPasses - balance.renewalPasses).toBe(inEffect);
+    expect(inEffect).toBe(seeded.filter((member) => member.monthlyStatus === "有效" || member.monthlyStatus === "即将到期").length);
+  });
+
+  it("says what the count includes, and nothing when it is only passes in effect", () => {
+    expect(passCardsNote({ pendingPasses: 4, renewalPasses: 1 })).toBe("（含待激活 4 · 续期 1）");
+    expect(passCardsNote({ pendingPasses: 4, renewalPasses: 0 })).toBe("（含待激活 4）");
+    expect(passCardsNote({ pendingPasses: 0, renewalPasses: 0 })).toBe("");
   });
 });
