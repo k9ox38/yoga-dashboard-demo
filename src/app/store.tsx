@@ -28,6 +28,7 @@ export type ClassCancelResult = { ok: true; cancelled: Reservation[] } | { ok: f
 import { classWithTime, orderActivity, profileChange, withBenefitLog, withPassUse, withSeedHistory, packLabel } from "./lib/memberLedger";
 import { SIGN_IN, changedFields, type AuditAction, type AuditEntry, type AuditObject } from "./lib/auditLog";
 import { DEMO_ACCOUNT, readSession } from "./lib/auth";
+import { BOOKING_FIELDS, BRAND_FIELDS, DEFAULT_ADMIN, DEFAULT_SETTINGS, PACKAGE_FIELDS, POINTS_FIELDS, PREF_FIELDS, PROFILE_FIELDS, describeChanges, maskPhone, photoChanges, type AdminProfile, type Change, type SettingsSection, type StudioSettings } from "./lib/settings";
 import { buildSeedNotices, type Notif } from "./components/Notifications";
 
 /** Each member's 最近上课 before any booking in this session was checked in. */
@@ -110,6 +111,17 @@ export type Store = {
   /** Seconds between notices on the home banner. */
   bannerInterval: number;
   setBannerInterval: (seconds: number) => void;
+  /** 设置: 馆所信息, photos, rules and 高级配置. */
+  settings: StudioSettings;
+  /** Saves one part of 设置 and logs what changed; false when nothing did. */
+  saveSettings: <K extends SettingsSection>(section: K, next: StudioSettings[K]) => boolean;
+  /** Adds a 高级配置 row, or saves an edited one's value (`editing` is its key). */
+  saveConfig: (entry: { key: string; value: string }, editing?: string) => void;
+  deleteConfig: (key: string) => void;
+  /** The signed-in admin's 个人资料 and 偏好设置. */
+  adminProfile: AdminProfile;
+  /** Saves 个人资料 and 偏好设置 and logs what changed; false when nothing did. */
+  saveAdminProfile: (next: AdminProfile) => boolean;
 };
 
 /** Payment options on 办理购卡, as order channels. */
@@ -142,6 +154,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const [notices, setNotices] = useState<Notif[]>(() => buildSeedNotices());
   const [bannerInterval, setBannerIntervalState] = useState(4);
+  const [settings, setSettings] = useState<StudioSettings>(DEFAULT_SETTINGS);
+  const [adminProfile, setAdminProfile] = useState<AdminProfile>(DEFAULT_ADMIN);
 
   /** Logs a change that isn't about one member in 审计日志, as done by the signed-in admin unless another operator is named. */
   const audit = (actionType: AuditAction, objectType: AuditObject, objectId: string, description: string, change?: Pick<AuditEntry, "before" | "after">, by?: Pick<AuditEntry, "operator" | "operatorRole">) => {
@@ -258,6 +272,50 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (next === bannerInterval) return;
       setBannerIntervalState(next);
       audit("更新", "系统配置", "CFG-interval", `更新首页通知条轮播间隔：${bannerInterval} 秒 → ${next} 秒`, { before: { key: "carousel_interval_ms", value: String(bannerInterval * 1000) }, after: { key: "carousel_interval_ms", value: String(next * 1000) } });
+    },
+    settings,
+    saveSettings: (section, next) => {
+      const before = settings[section];
+      const labels: Record<SettingsSection, string> = { brand: "馆所基础资料", photos: "馆所照片", banners: "首页轮播图", booking: "预约规则", package: "套餐规则", points: "积分规则" };
+      const change: Change | undefined =
+        section === "brand" ? describeChanges(before as StudioSettings["brand"], next as StudioSettings["brand"], BRAND_FIELDS)
+        : section === "booking" ? describeChanges(before as StudioSettings["booking"], next as StudioSettings["booking"], BOOKING_FIELDS)
+        : section === "package" ? describeChanges(before as StudioSettings["package"], next as StudioSettings["package"], PACKAGE_FIELDS)
+        : section === "points" ? describeChanges(before as StudioSettings["points"], next as StudioSettings["points"], POINTS_FIELDS)
+        : photoChanges(before as StudioSettings["photos"], next as StudioSettings["photos"]);
+      if (!change) return false;
+      setSettings((prev) => ({ ...prev, [section]: next }));
+      audit("更新", "系统配置", `CFG-${section}`, `更新${labels[section]}：${change.text}`, { before: change.before, after: change.after });
+      return true;
+    },
+    saveConfig: ({ key, value }, editing) => {
+      const today = localDate();
+      const old = settings.configs.find((entry) => entry.key === (editing ?? key));
+      if (editing && old) {
+        if (old.value === value.trim()) return;
+        setSettings((prev) => ({ ...prev, configs: prev.configs.map((entry) => entry.key === editing ? { ...entry, value: value.trim(), updatedAt: today } : entry) }));
+        audit("更新", "系统配置", editing, `修改配置 ${editing}：${old.value} → ${value.trim()}`, { before: { [editing]: old.value }, after: { [editing]: value.trim() } });
+        return;
+      }
+      setSettings((prev) => ({ ...prev, configs: [...prev.configs, { key: key.trim(), value: value.trim(), updatedAt: today }] }));
+      audit("创建", "系统配置", key.trim(), `新增配置 ${key.trim()} = ${value.trim()}`, { after: { [key.trim()]: value.trim() } });
+    },
+    deleteConfig: (key) => {
+      const old = settings.configs.find((entry) => entry.key === key);
+      if (!old) return;
+      setSettings((prev) => ({ ...prev, configs: prev.configs.filter((entry) => entry.key !== key) }));
+      audit("删除", "系统配置", key, `删除配置 ${key}（原值 ${old.value}）`, { before: { [key]: old.value } });
+    },
+    adminProfile,
+    saveAdminProfile: (next) => {
+      const saved = { ...next, nickname: next.nickname.trim(), email: next.email.trim(), phone: maskPhone(next.phone.trim()), bio: next.bio.trim() };
+      const info = describeChanges(adminProfile, saved, PROFILE_FIELDS);
+      const prefs = describeChanges(adminProfile.prefs, saved.prefs, PREF_FIELDS);
+      if (!info && !prefs) return false;
+      setAdminProfile(saved);
+      const text = [info ? `个人资料：${info.text}` : "", prefs ? `偏好设置：${prefs.text}` : ""].filter(Boolean).join("；");
+      audit("更新", "系统配置", adminProfile.staffNo, `更新${text}`, { before: { ...info?.before, ...prefs?.before }, after: { ...info?.after, ...prefs?.after } });
+      return true;
     },
     addOrder: (order) => {
       setOrders((prev) => [order, ...prev]);

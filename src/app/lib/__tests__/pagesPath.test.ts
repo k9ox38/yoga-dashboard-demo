@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { DEFAULT_ADMIN, DEFAULT_SETTINGS } from "../settings";
 
 const root = path.resolve(__dirname, "../../../..");
 
@@ -25,8 +26,9 @@ describe("GitHub Pages path wiring", () => {
   });
 
   it("uses example-domain admin email placeholder", () => {
-    const profile = readFileSync(path.join(root, "src/app/pages/ProfilePage.tsx"), "utf8");
-    expect(profile).toContain("admin@example.com");
+    // 个人资料 starts from the saved admin profile in lib/settings.
+    expect(DEFAULT_ADMIN.email).toBe("admin@example.com");
+    expect(readFileSync(path.join(root, "src/app/lib/settings.ts"), "utf8")).toContain("admin@example.com");
   });
 
   it("uses neutral demo branding in UI and docs", () => {
@@ -44,9 +46,13 @@ describe("GitHub Pages path wiring", () => {
       "CHANGELOG-nov17-data-consistency.md",
       "index.html",
     ];
-    for (const rel of files) {
+    // These pages show the 馆所名称 saved in 设置, which starts as the neutral demo name.
+    const fromSettings = new Set(["src/app/Root.tsx", "src/app/components/Sidebar.tsx", "src/app/components/Settings.tsx", "src/app/pages/ProfilePage.tsx"]);
+    expect(DEFAULT_SETTINGS.brand.name).toBe("瑜伽管理演示");
+    for (const rel of [...files, "src/app/lib/settings.ts"]) {
       const text = readFileSync(path.join(root, rel), "utf8");
-      const hasNeutral =
+      if (fromSettings.has(rel)) expect(/settings\.brand\.name|useStore\(\)/.test(text), `${rel} should take the studio name from 设置`).toBe(true);
+      const hasNeutral = fromSettings.has(rel) ||
         text.includes("Yoga Admin Demo") ||
         text.includes("瑜伽管理演示") ||
         text.includes("admin@example.com") ||

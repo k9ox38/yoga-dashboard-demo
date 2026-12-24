@@ -13,7 +13,8 @@ type Image = { blob: Blob; url: string };
 export function ScheduleExportDialog({ open, onOpenChange, week }: { open: boolean; onOpenChange: (open: boolean) => void; week: ScheduleImageWeek }) {
   const [image, setImage] = useState<Image | null>(null);
   const [failed, setFailed] = useState(false);
-  const { recordAudit } = useStore();
+  const { recordAudit, settings } = useStore();
+  const brand = settings.brand.name;
 
   useEffect(() => {
     if (!open) return;
@@ -21,7 +22,7 @@ export function ScheduleExportDialog({ open, onOpenChange, week }: { open: boole
     let url = "";
     setImage(null);
     setFailed(false);
-    renderScheduleImage(week, { brand: "瑜伽管理演示", generatedAt: localDateTime().slice(0, 16) })
+    renderScheduleImage(week, { brand, generatedAt: localDateTime().slice(0, 16) })
       .then(({ blob }) => {
         if (cancelled) return;
         url = URL.createObjectURL(blob);
@@ -32,7 +33,7 @@ export function ScheduleExportDialog({ open, onOpenChange, week }: { open: boole
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [open, week]);
+  }, [open, week, brand]);
 
   const save = () => {
     if (!image) return;

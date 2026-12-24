@@ -64,7 +64,7 @@ function RootLayout() {
     <div className="size-full flex bg-stone-100">
       <Sidebar open={navOpen} onClose={() => setNavOpen(false)} />
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <Topbar title={m.title} subtitle={m.subtitle} primaryLabel={primaryLabel} onPrimary={onPrimary} navOpen={navOpen} onMenu={() => setNavOpen(true)} />
+        <Topbar title={m.title} subtitle={m.title === "概览" ? `欢迎回到${store.settings.brand.name}` : m.subtitle} primaryLabel={primaryLabel} onPrimary={onPrimary} navOpen={navOpen} onMenu={() => setNavOpen(true)} />
         <main className="flex-1 overflow-y-auto">
           <Outlet />
         </main>

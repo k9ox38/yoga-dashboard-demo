@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { NavLink } from "react-router";
 import { LogoutDialog } from "./LogoutDialog";
+import { useStore } from "../store-context";
 import { LayoutDashboard, Calendar, Users, BookOpen, UserCog, Settings, Flower2, CreditCard, ReceiptText, Bell, ScrollText, PieChart, ArrowLeftRight, X, LogOut } from "lucide-react";
 
 const NAV_GROUPS: { label?: string; items: { to: string; label: string; icon: React.ComponentType<{ className?: string }> }[] }[] = [
@@ -54,6 +55,8 @@ const NAV_GROUPS: { label?: string; items: { to: string; label: string; icon: Re
  */
 export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => void }) {
   const [logoutOpen, setLogoutOpen] = useState(false);
+  // 馆所名称 from 设置.
+  const studio = useStore().settings.brand.name;
   return (
     <>
     <div aria-hidden className={`fixed inset-0 z-40 bg-stone-900/40 transition-opacity duration-200 lg:hidden ${open ? "opacity-100" : "pointer-events-none opacity-0"}`} onClick={onClose} />
@@ -67,7 +70,7 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
           <Flower2 className="w-4 h-4" />
         </div>
         <div className="min-w-0">
-          <div className="text-sm text-stone-900 truncate">瑜伽管理演示</div>
+          <div className="text-sm text-stone-900 truncate">{studio}</div>
           <div className="text-xs text-stone-500">管理后台</div>
         </div>
         <button aria-label="关闭菜单" onClick={onClose} className="ml-auto flex size-8 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-200 hover:text-stone-900 lg:hidden"><X className="size-4" /></button>

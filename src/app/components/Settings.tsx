@@ -1,6 +1,11 @@
-import { useState } from "react";
-import { Plus, X, Upload, Pencil, Trash2, ChevronRight, GripVertical } from "lucide-react";
-import { localDate } from "../lib/dates";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
+import { Plus, X, Upload, Pencil, Trash2, ChevronRight, ChevronLeft, Check } from "lucide-react";
+import { useStore } from "../store-context";
+import {
+  PHOTO_LIMIT, PHOTO_TONES, brandErrors, configError, wholeNumberError,
+  type BrandInfo, type ConfigEntry, type PackageRules, type Photo,
+} from "../lib/settings";
 import { SelectMenu } from "./SelectMenu";
 
 type Tab = "brand" | "booking" | "package" | "points" | "homepage" | "advanced";
@@ -49,108 +54,193 @@ export function Settings() {
   );
 }
 
+/** "已保存" for a moment after a save that changed something. */
+function useSavedFlash() {
+  const [saved, setSaved] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const flash = () => { setSaved(true); clearTimeout(timer.current); timer.current = setTimeout(() => setSaved(false), 2000); };
+  return [saved, flash] as const;
+}
+
 /* ─────────────────────────────────────
    1. 品牌与馆所信息
 ───────────────────────────────────── */
 function BrandSection() {
+  const { settings, saveSettings } = useStore();
+  const [draft, setDraft] = useState<BrandInfo>(settings.brand);
+  const [errors, setErrors] = useState<Partial<Record<keyof BrandInfo, string>>>({});
+  const [saved, flash] = useSavedFlash();
+  const dirty = (Object.keys(draft) as Array<keyof BrandInfo>).some((key) => draft[key].trim() !== settings.brand[key]);
+  const set = (key: keyof BrandInfo) => (value: string) => { setDraft((prev) => ({ ...prev, [key]: value })); setErrors((prev) => ({ ...prev, [key]: undefined })); };
+  const save = () => {
+    const next = { name: draft.name.trim(), phone: draft.phone.trim(), address: draft.address.trim(), intro: draft.intro.trim() };
+    const found = brandErrors(next);
+    setErrors(found);
+    if (Object.keys(found).length) return;
+    setDraft(next);
+    if (saveSettings("brand", next)) flash();
+  };
+
   return (
     <>
       <Card title="基础资料" desc="馆所对外展示的核心信息">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="馆所名称"><input defaultValue="瑜伽管理演示" className={inp()} /></Field>
-          <Field label="联系电话"><input defaultValue="+86 21 5588 0099" className={inp()} /></Field>
-          <Field label="馆所地址" className="sm:col-span-2">
-            <input defaultValue="上海市徐汇区安福路 200 号" className={inp()} />
+          <Field label="馆所名称" error={errors.name}><input value={draft.name} onChange={(e) => set("name")(e.target.value)} className={inp(errors.name)} /></Field>
+          <Field label="联系电话" error={errors.phone}><input value={draft.phone} onChange={(e) => set("phone")(e.target.value)} className={inp(errors.phone)} /></Field>
+          <Field label="馆所地址" className="sm:col-span-2" error={errors.address}>
+            <input value={draft.address} onChange={(e) => set("address")(e.target.value)} className={inp(errors.address)} />
           </Field>
           <Field label="品牌简介" className="sm:col-span-2">
-            <textarea
-              defaultValue="本馆致力于提供专业、安全、温暖的练习空间，服务都市练习者。"
-              rows={2}
-              className={inp() + " h-auto py-2 resize-none"}
-            />
+            <textarea value={draft.intro} onChange={(e) => set("intro")(e.target.value)} rows={2} className={inp() + " h-auto py-2 resize-none"} />
           </Field>
         </div>
-        <SaveRow />
+        <SaveRow dirty={dirty} saved={saved} onSave={save} onReset={() => { setDraft(settings.brand); setErrors({}); }} />
       </Card>
 
-      <Card title="照片资料" desc="品牌图片将在小程序馆所主页展示，建议上传 16:9 横版图，最多 8 张">
-        <PhotoWall />
-        <SaveRow label="保存排序" />
-      </Card>
+      <PhotoCard section="photos" title="照片资料" desc="品牌图片将在小程序馆所主页展示，建议上传 16:9 横版图，最多 8 张" />
     </>
   );
 }
 
-function PhotoWall() {
-  const placeholders = [
-    { id: 1, bg: "from-emerald-200 to-teal-300" },
-    { id: 2, bg: "from-teal-200 to-cyan-300" },
-    { id: 3, bg: "from-stone-200 to-stone-300" },
-  ];
+/** A photo wall: upload, delete and move pictures, then 保存 keeps the new set and order. */
+function PhotoCard({ section, title, desc }: { section: "photos" | "banners"; title: string; desc: string }) {
+  const { settings, saveSettings } = useStore();
+  const [draft, setDraft] = useState<Photo[]>(settings[section]);
+  const [saved, flash] = useSavedFlash();
+  const input = useRef<HTMLInputElement>(null);
+  const limit = PHOTO_LIMIT[section];
+  const dirty = draft.map((photo) => photo.id).join() !== settings[section].map((photo) => photo.id).join();
+  const move = (index: number, by: number) => setDraft((prev) => {
+    const next = [...prev];
+    [next[index], next[index + by]] = [next[index + by], next[index]];
+    return next;
+  });
+  const upload = (files: FileList | null) => {
+    const room = limit - draft.length;
+    const added = Array.from(files ?? []).filter((file) => file.type.startsWith("image/")).slice(0, room).map((file, index): Photo => ({
+      id: `${section}-${crypto.randomUUID().slice(0, 8)}`, tone: PHOTO_TONES[(draft.length + index) % PHOTO_TONES.length], src: URL.createObjectURL(file), name: file.name,
+    }));
+    if (added.length) setDraft((prev) => [...prev, ...added]);
+  };
+  const save = () => { if (saveSettings(section, draft)) flash(); };
+
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      {placeholders.map((p) => (
-        <div key={p.id} className={`relative rounded-lg overflow-hidden bg-gradient-to-br ${p.bg} aspect-video group`}>
-          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors" />
-          <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100 transition-opacity">
-            <button className="w-6 h-6 rounded bg-white/90 flex items-center justify-center text-stone-600 hover:bg-white">
-              <GripVertical className="w-3 h-3" />
-            </button>
-            <button className="w-6 h-6 rounded bg-white/90 flex items-center justify-center text-rose-500 hover:bg-white">
-              <X className="w-3 h-3" />
-            </button>
+    <Card title={title} desc={desc}>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {draft.map((photo, index) => (
+          <div key={photo.id} className={`relative rounded-lg overflow-hidden bg-gradient-to-br ${photo.tone} aspect-video group`}>
+            {photo.src
+              ? <img src={photo.src} alt={photo.name ?? `第 ${index + 1} 张`} className="absolute inset-0 size-full object-cover" />
+              : <span className="absolute bottom-1.5 left-2 text-xs text-stone-600/80">{photo.name ?? "示例图"}</span>}
+            <span className="absolute left-1.5 top-1.5 rounded bg-white/90 px-1.5 text-[11px] text-stone-600">{index + 1}</span>
+            <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity">
+              <button type="button" disabled={index === 0} onClick={() => move(index, -1)} aria-label={`第 ${index + 1} 张左移`} className="w-6 h-6 rounded bg-white/90 flex items-center justify-center text-stone-600 hover:bg-white disabled:opacity-40">
+                <ChevronLeft className="w-3 h-3" />
+              </button>
+              <button type="button" disabled={index === draft.length - 1} onClick={() => move(index, 1)} aria-label={`第 ${index + 1} 张右移`} className="w-6 h-6 rounded bg-white/90 flex items-center justify-center text-stone-600 hover:bg-white disabled:opacity-40">
+                <ChevronRight className="w-3 h-3" />
+              </button>
+              <button type="button" onClick={() => setDraft((prev) => prev.filter((item) => item.id !== photo.id))} aria-label={`删除第 ${index + 1} 张`} className="w-6 h-6 rounded bg-white/90 flex items-center justify-center text-rose-500 hover:bg-white">
+                <X className="w-3 h-3" />
+              </button>
+            </div>
           </div>
+        ))}
+        {draft.length < limit ? (
+          <button type="button" onClick={() => input.current?.click()} className="rounded-lg border-2 border-dashed border-stone-200 hover:border-emerald-400 hover:bg-emerald-50 aspect-video flex flex-col items-center justify-center gap-1.5 text-stone-400 hover:text-emerald-600 transition-colors">
+            <Upload className="w-4 h-4" />
+            <span className="text-xs">上传图片</span>
+          </button>
+        ) : (
+          <div className="rounded-lg border border-stone-200 bg-stone-50 aspect-video flex items-center justify-center px-2 text-center text-xs text-stone-500">已达上限 {limit} 张</div>
+        )}
+        <input ref={input} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { upload(e.target.files); e.target.value = ""; }} />
+      </div>
+      <SaveRow dirty={dirty} saved={saved} onSave={save} onReset={() => setDraft(settings[section])} />
+    </Card>
+  );
+}
+
+/* ─────────────────────────────────────
+   Rules: numbers kept as text while typed, checked on 保存
+───────────────────────────────────── */
+type NumberField<T> = { key: keyof T & string; label: string; unit: string; desc: string; min: number; max: number; hint?: string };
+
+function useNumberDraft<T extends Record<string, unknown>>(saved: T, fields: NumberField<T>[]) {
+  const toText = (source: T) => Object.fromEntries(fields.map((field) => [field.key, String(source[field.key])])) as Record<string, string>;
+  const [text, setText] = useState(() => toText(saved));
+  const [errors, setErrors] = useState<Record<string, string | undefined>>({});
+  const dirty = fields.some((field) => text[field.key].trim() !== String(saved[field.key]));
+  const set = (key: string, value: string) => { setText((prev) => ({ ...prev, [key]: value })); setErrors((prev) => ({ ...prev, [key]: undefined })); };
+  /** The numbers, or undefined (with the errors shown) when one isn't valid. */
+  const parse = () => {
+    const found = Object.fromEntries(fields.map((field) => [field.key, wholeNumberError(text[field.key], field.min, field.max)]));
+    setErrors(found);
+    if (Object.values(found).some(Boolean)) return undefined;
+    const numbers = Object.fromEntries(fields.map((field) => [field.key, Number(text[field.key].trim())]));
+    setText(Object.fromEntries(fields.map((field) => [field.key, String(numbers[field.key])])));
+    return numbers;
+  };
+  return { text, errors, dirty, set, parse, reset: () => { setText(toText(saved)); setErrors({}); } };
+}
+
+function NumberRows<T>({ fields, text, errors, set }: { fields: NumberField<T>[]; text: Record<string, string>; errors: Record<string, string | undefined>; set: (key: string, value: string) => void }) {
+  return (
+    <>
+      {fields.map((field, index) => (
+        <div key={field.key}>
+          {index > 0 && <div className="border-t border-stone-100 mb-5" />}
+          <NumericRule label={field.label} unit={field.unit} hint={field.hint} desc={field.desc} value={text[field.key]} error={errors[field.key]} onChange={(value) => set(field.key, value)} />
         </div>
       ))}
-      <button className="rounded-lg border-2 border-dashed border-stone-200 hover:border-emerald-400 hover:bg-emerald-50 aspect-video flex flex-col items-center justify-center gap-1.5 text-stone-400 hover:text-emerald-600 transition-colors">
-        <Upload className="w-4 h-4" />
-        <span className="text-xs">上传图片</span>
-      </button>
-    </div>
+    </>
   );
 }
 
 /* ─────────────────────────────────────
    2. 预约规则
 ───────────────────────────────────── */
+const BOOKING_NUMBERS: NumberField<{ cancelWindowHours: number; bookingCutoffMinutes: number }>[] = [
+  { key: "cancelWindowHours", label: "取消窗口", unit: "小时", min: 0, max: 72, desc: "开课前多少小时内，取消预约将产生违约记录。设为 0 则不限制。" },
+  { key: "bookingCutoffMinutes", label: "预约截止时间", unit: "分钟", min: 0, max: 240, desc: "开课前多少分钟后，不再接受新预约。设为 0 则不限制。" },
+];
+
 function BookingSection() {
+  const { settings, saveSettings } = useStore();
+  const form = useNumberDraft(settings.booking, BOOKING_NUMBERS);
+  const [saved, flash] = useSavedFlash();
+  const save = () => { const numbers = form.parse(); if (numbers && saveSettings("booking", numbers as typeof settings.booking)) flash(); };
   return (
     <Card title="预约规则" desc="控制会员预约与取消的时间限制">
-      <div className="space-y-5">
-        <NumericRule
-          label="取消窗口"
-          unit="小时"
-          defaultValue={4}
-          desc="开课前多少小时内，取消预约将产生违约记录。设为 0 则不限制。"
-        />
-        <div className="border-t border-stone-100" />
-        <NumericRule
-          label="预约截止时间"
-          unit="分钟"
-          defaultValue={30}
-          desc="开课前多少分钟后，不再接受新预约。设为 0 则不限制。"
-        />
-      </div>
-      <SaveRow />
+      <div className="space-y-5"><NumberRows fields={BOOKING_NUMBERS} {...form} /></div>
+      <SaveRow dirty={form.dirty} saved={saved} onSave={save} onReset={form.reset} />
     </Card>
   );
 }
 
-function NumericRule({ label, unit, defaultValue, desc }: { label: string; unit: string; defaultValue: number; desc: string }) {
+function NumericRule({ label, unit, hint, desc, value, error, onChange }: { label: string; unit: string; hint?: string; desc: string; value: string; error?: string; onChange: (value: string) => void }) {
   return (
-    <div className="flex items-start justify-between gap-6">
-      <div className="flex-1">
+    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+      <div className="min-w-0 flex-1 basis-56">
         <div className="text-sm text-stone-900">{label}</div>
         <div className="text-xs text-stone-500 mt-0.5">{desc}</div>
       </div>
-      <div className="flex items-center gap-2 shrink-0">
-        <input
-          type="number"
-          defaultValue={defaultValue}
-          min={0}
-          className="w-20 h-9 px-3 rounded-lg border border-stone-200 bg-white text-sm text-right focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
-        />
-        <span className="text-xs text-stone-500 w-8">{unit}</span>
+      <div className="shrink-0">
+        <div className="flex items-center gap-1.5 text-xs text-stone-500">
+          {hint && <span>{hint}</span>}
+          <input
+            type="number"
+            inputMode="numeric"
+            aria-label={label}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            min={0}
+            className={`w-20 h-9 px-3 rounded-lg border bg-white text-sm text-right focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 ${error ? "border-rose-400" : "border-stone-200"}`}
+          />
+          <span className="whitespace-nowrap">{unit}</span>
+        </div>
+        {error && <div className="mt-1 text-right text-xs text-rose-600">{error}</div>}
       </div>
     </div>
   );
@@ -159,29 +249,33 @@ function NumericRule({ label, unit, defaultValue, desc }: { label: string; unit:
 /* ─────────────────────────────────────
    3. 套餐规则
 ───────────────────────────────────── */
+const PACKAGE_NUMBERS: NumberField<{ passDailyLimit: number }>[] = [
+  { key: "passDailyLimit", label: "Pass / 月卡每日预约上限", unit: "节", min: 0, max: 10, desc: "同一会员每日通过 Pass 或月卡最多可预约的课程节数。设为 0 则不限制。" },
+];
+
 function PackageSection() {
+  const { settings, saveSettings } = useStore();
+  const [deduct, setDeduct] = useState<PackageRules["privateDeduct"]>(settings.package.privateDeduct);
+  const form = useNumberDraft({ passDailyLimit: settings.package.passDailyLimit }, PACKAGE_NUMBERS);
+  const [saved, flash] = useSavedFlash();
+  const save = () => { const numbers = form.parse(); if (numbers && saveSettings("package", { privateDeduct: deduct, passDailyLimit: numbers.passDailyLimit })) flash(); };
   return (
     <Card title="套餐规则" desc="适用于私教课包与 Pass / 月卡的预约扣费规则">
       <div className="space-y-5">
-        <div className="flex items-start justify-between gap-6">
-          <div className="flex-1">
-            <div className="text-sm text-stone-900">私教课包预约即扣</div>
-            <div className="text-xs text-stone-500 mt-0.5">开启后，私教课成功预约即扣课时；关闭则签到后才扣。</div>
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+          <div className="min-w-0 flex-1 basis-56">
+            <div className="text-sm text-stone-900">私教课包扣课时机</div>
+            <div className="text-xs text-stone-500 mt-0.5">预约即扣：私教课成功预约即扣课时；签到后扣：签到后才扣。</div>
           </div>
-          <SelectMenu defaultValue="true" aria-label="私教课包扣课时机" className="h-9 shrink-0">
-            <option value="true">预约即扣</option>
-            <option value="false">签到后扣</option>
+          <SelectMenu value={deduct} onValueChange={(value) => setDeduct(value as PackageRules["privateDeduct"])} aria-label="私教课包扣课时机" className="h-9 shrink-0">
+            <option value="预约即扣">预约即扣</option>
+            <option value="签到后扣">签到后扣</option>
           </SelectMenu>
         </div>
         <div className="border-t border-stone-100" />
-        <NumericRule
-          label="Pass / 月卡每日预约上限"
-          unit="节"
-          defaultValue={2}
-          desc="同一会员每日通过 Pass 或月卡最多可预约的课程节数。设为 0 则不限制。"
-        />
+        <NumberRows fields={PACKAGE_NUMBERS} {...form} />
       </div>
-      <SaveRow />
+      <SaveRow dirty={form.dirty || deduct !== settings.package.privateDeduct} saved={saved} onSave={save} onReset={() => { form.reset(); setDeduct(settings.package.privateDeduct); }} />
     </Card>
   );
 }
@@ -189,90 +283,54 @@ function PackageSection() {
 /* ─────────────────────────────────────
    4. 积分规则
 ───────────────────────────────────── */
+const POINTS_NUMBERS: NumberField<{ purchaseRate: number; referralPoints: number; redeemRate: number }>[] = [
+  { key: "purchaseRate", label: "购卡积分比例", hint: "消费每 ¥1 积", unit: "分", min: 0, max: 100, desc: "会员购买课程套餐时，按消费金额折算积分。" },
+  { key: "referralPoints", label: "推荐积分", hint: "成功推荐每人积", unit: "分", min: 0, max: 10000, desc: "会员成功推荐新会员注册并首次购卡后，推荐人获得积分。" },
+  { key: "redeemRate", label: "积分抵扣比例", hint: "每", unit: "分抵 ¥1", min: 1, max: 10000, desc: "会员在购卡时使用积分抵扣金额的换算比例。" },
+];
+
 function PointsSection() {
+  const { settings, saveSettings } = useStore();
+  const form = useNumberDraft(settings.points, POINTS_NUMBERS);
+  const [saved, flash] = useSavedFlash();
+  const save = () => { const numbers = form.parse(); if (numbers && saveSettings("points", numbers as typeof settings.points)) flash(); };
   return (
     <Card title="积分规则" desc="控制会员积分的获取与消耗比例">
-      <div className="space-y-5">
-        <PointsRule
-          label="购卡积分比例"
-          hint="消费每 ¥1 积"
-          unit="分"
-          defaultValue={10}
-          desc="会员购买课程套餐时，按消费金额折算积分。"
-        />
-        <div className="border-t border-stone-100" />
-        <PointsRule
-          label="推荐积分"
-          hint="成功推荐每人积"
-          unit="分"
-          defaultValue={200}
-          desc="会员成功推荐新会员注册并首次购卡后，推荐人获得积分。"
-        />
-        <div className="border-t border-stone-100" />
-        <PointsRule
-          label="积分抵扣比例"
-          hint="每"
-          unit="分抵 ¥1"
-          defaultValue={100}
-          desc="会员在购卡时使用积分抵扣金额的换算比例。"
-        />
-      </div>
-      <SaveRow />
+      <div className="space-y-5"><NumberRows fields={POINTS_NUMBERS} {...form} /></div>
+      <SaveRow dirty={form.dirty} saved={saved} onSave={save} onReset={form.reset} />
     </Card>
-  );
-}
-
-function PointsRule({ label, hint, unit, defaultValue, desc }: { label: string; hint: string; unit: string; defaultValue: number; desc: string }) {
-  return (
-    <div className="flex items-start justify-between gap-6">
-      <div className="flex-1">
-        <div className="text-sm text-stone-900">{label}</div>
-        <div className="text-xs text-stone-500 mt-0.5">{desc}</div>
-      </div>
-      <div className="flex items-center gap-1.5 shrink-0 text-xs text-stone-500">
-        <span>{hint}</span>
-        <input
-          type="number"
-          defaultValue={defaultValue}
-          min={0}
-          className="w-20 h-9 px-3 rounded-lg border border-stone-200 bg-white text-sm text-right focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
-        />
-        <span>{unit}</span>
-      </div>
-    </div>
   );
 }
 
 /* ─────────────────────────────────────
    5. 首页内容
 ───────────────────────────────────── */
+const INTERVAL_FIELD: NumberField<{ seconds: number }>[] = [
+  { key: "seconds", label: "通知条滚动间隔", unit: "秒", min: 1, max: 30, desc: "相邻通知条目切换的时间间隔，与通知管理中的「轮播间隔」是同一设置。" },
+];
+
 function HomepageSection() {
+  const { bannerInterval, setBannerInterval } = useStore();
+  const navigate = useNavigate();
+  const form = useNumberDraft({ seconds: bannerInterval }, INTERVAL_FIELD);
+  const [saved, flash] = useSavedFlash();
+  const save = () => { const numbers = form.parse(); if (numbers && numbers.seconds !== bannerInterval) { setBannerInterval(numbers.seconds); flash(); } };
   return (
     <>
-      <Card title="首页轮播图" desc="在小程序首页展示的轮播图片，建议比例 16:9，最多 6 张">
-        <PhotoWall />
-        <SaveRow label="保存排序" />
-      </Card>
+      <PhotoCard section="banners" title="首页轮播图" desc="在小程序首页展示的轮播图片，建议比例 16:9，最多 6 张" />
 
       <Card title="通知条配置" desc="小程序首页顶部滚动通知条的展示设置">
-        <div className="space-y-5">
-          <NumericRule
-            label="通知条滚动间隔"
-            unit="毫秒"
-            defaultValue={4000}
-            desc="相邻通知条目切换的时间间隔，单位毫秒（1000 = 1 秒）。"
-          />
-        </div>
-        <div className="mt-5 pt-4 border-t border-stone-100 flex items-center justify-between">
+        <div className="space-y-5"><NumberRows fields={INTERVAL_FIELD} {...form} /></div>
+        <div className="mt-5 pt-4 border-t border-stone-100 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-sm text-stone-900">通知内容管理</div>
             <div className="text-xs text-stone-500 mt-0.5">通知条文案在通知管理模块中维护</div>
           </div>
-          <button className="h-8 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-700 flex items-center gap-1.5">
+          <button type="button" onClick={() => navigate("/notifications")} className="h-8 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-700 flex items-center gap-1.5">
             前往通知管理 <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
-        <SaveRow />
+        <SaveRow dirty={form.dirty} saved={saved} onSave={save} onReset={form.reset} />
       </Card>
     </>
   );
@@ -281,52 +339,49 @@ function HomepageSection() {
 /* ─────────────────────────────────────
    6. 高级配置
 ───────────────────────────────────── */
-type ConfigEntry = { key: string; value: string; updatedAt: string };
-
 function AdvancedSection() {
-  const [configs, setConfigs] = useState<ConfigEntry[]>([
-    { key: "feature.auto_confirm_booking", value: "false", updatedAt: "2026-06-01" },
-    { key: "session.reminder_lead_minutes", value: "30",    updatedAt: "2026-05-20" },
-    { key: "booking.max_future_days",       value: "14",    updatedAt: "2026-04-15" },
-    { key: "member.deactivate_after_days",  value: "90",    updatedAt: "2026-03-08" },
-  ]);
+  const { settings, saveConfig, deleteConfig } = useStore();
+  const configs = settings.configs;
   const [editing, setEditing] = useState<ConfigEntry | null>(null);
   const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState<ConfigEntry>({ key: "", value: "", updatedAt: "" });
-
-  const today = localDate();
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [draft, setDraft] = useState({ key: "", value: "" });
+  const [error, setError] = useState("");
 
   const saveEdit = () => {
-    if (!draft.key.trim()) return;
-    if (editing) {
-      setConfigs((prev) => prev.map((c) => c.key === editing.key ? { ...draft, updatedAt: today } : c));
-    } else {
-      setConfigs((prev) => [...prev, { ...draft, updatedAt: today }]);
-    }
-    setEditing(null);
-    setAdding(false);
-    setDraft({ key: "", value: "", updatedAt: "" });
+    const problem = configError(configs, draft, editing?.key);
+    if (problem) { setError(problem); return; }
+    saveConfig(draft, editing?.key);
+    cancel();
   };
-
-  const startEdit = (c: ConfigEntry) => { setEditing(c); setAdding(false); setDraft(c); };
-  const startAdd  = () => { setAdding(true); setEditing(null); setDraft({ key: "", value: "", updatedAt: "" }); };
-  const cancel    = () => { setEditing(null); setAdding(false); };
+  const startEdit = (c: ConfigEntry) => { setEditing(c); setAdding(false); setDeleting(null); setDraft({ key: c.key, value: c.value }); setError(""); };
+  const startAdd  = () => { setAdding(true); setEditing(null); setDeleting(null); setDraft({ key: "", value: "" }); setError(""); };
+  const cancel    = () => { setEditing(null); setAdding(false); setError(""); setDraft({ key: "", value: "" }); };
+  const typed = (key: "key" | "value") => (e: React.ChangeEvent<HTMLInputElement>) => { setDraft((p) => ({ ...p, [key]: e.target.value })); setError(""); };
+  const keyDown = (e: React.KeyboardEvent) => { if (e.key === "Enter") saveEdit(); if (e.key === "Escape") cancel(); };
+  const errorRow = error && <div role="alert" className="px-5 py-1.5 border-b border-stone-100 bg-rose-50 text-xs text-rose-600">{error}</div>;
+  const rowBtns = (
+    <div className="flex gap-1">
+      <button onClick={saveEdit} className="h-7 px-2 rounded bg-emerald-600 text-white text-xs hover:bg-emerald-700">保存</button>
+      <button onClick={cancel} className="h-7 px-2 rounded border border-stone-200 text-xs hover:bg-stone-100">取消</button>
+    </div>
+  );
 
   return (
     <div className="bg-white rounded-xl border border-stone-200 overflow-hidden">
       <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-stone-100">
         <div>
           <div className="text-sm text-stone-900">高级配置</div>
-          <div className="text-xs text-stone-500 mt-0.5">面向开发者与系统管理员的原始配置项，修改前请确认影响范围</div>
+          <div className="text-xs text-stone-500 mt-0.5">面向开发者与系统管理员的原始配置项，修改前请确认影响范围；每次新增、修改、删除都会记入审计日志</div>
         </div>
-        <button onClick={startAdd} className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs flex items-center gap-1.5">
+        <button onClick={startAdd} className="h-8 shrink-0 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs flex items-center gap-1.5">
           <Plus className="w-3.5 h-3.5" /> 新增配置
         </button>
       </div>
 
       <div className="overflow-x-auto"><div className="min-w-[560px]">
       {/* 表头 */}
-      <div className="grid grid-cols-[1fr_160px_100px_72px] px-5 py-2 bg-stone-50 border-b border-stone-100 text-xs text-stone-500">
+      <div className="grid grid-cols-[1fr_160px_100px_96px] px-5 py-2 bg-stone-50 border-b border-stone-100 text-xs text-stone-500">
         <div>配置项 Key</div>
         <div>值</div>
         <div>更新时间</div>
@@ -335,44 +390,55 @@ function AdvancedSection() {
 
       {/* 新增行 */}
       {adding && (
-        <div className="grid grid-cols-[1fr_160px_100px_72px] items-center px-5 py-2 border-b border-stone-100 bg-emerald-50">
-          <input autoFocus value={draft.key} onChange={(e) => setDraft((p) => ({ ...p, key: e.target.value }))} placeholder="feature.new_key" className="mr-3 h-7 px-2 rounded border border-stone-300 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30" />
-          <input value={draft.value} onChange={(e) => setDraft((p) => ({ ...p, value: e.target.value }))} placeholder="值" className="mr-3 h-7 px-2 rounded border border-stone-300 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30" />
-          <span className="text-xs text-stone-400">{today}</span>
-          <div className="flex gap-1">
-            <button onClick={saveEdit} className="h-7 px-2 rounded bg-emerald-600 text-white text-xs hover:bg-emerald-700">保存</button>
-            <button onClick={cancel} className="h-7 px-2 rounded border border-stone-200 text-xs hover:bg-stone-100">取消</button>
+        <>
+          <div className="grid grid-cols-[1fr_160px_100px_96px] items-center px-5 py-2 border-b border-stone-100 bg-emerald-50">
+            <input autoFocus aria-label="配置项 Key" value={draft.key} onChange={typed("key")} onKeyDown={keyDown} placeholder="feature.new_key" className="mr-3 h-7 px-2 rounded border border-stone-300 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500/30" />
+            <input aria-label="值" value={draft.value} onChange={typed("value")} onKeyDown={keyDown} placeholder="值" className="mr-3 h-7 px-2 rounded border border-stone-300 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30" />
+            <span className="text-xs text-stone-400">保存后记录</span>
+            {rowBtns}
           </div>
-        </div>
+          {errorRow}
+        </>
       )}
 
       {configs.map((c) => (
         editing?.key === c.key ? (
-          <div key={c.key} className="grid grid-cols-[1fr_160px_100px_72px] items-center px-5 py-2 border-b border-stone-100 bg-amber-50">
-            <span className="text-xs text-stone-500 font-mono mr-3 truncate">{c.key}</span>
-            <input value={draft.value} onChange={(e) => setDraft((p) => ({ ...p, value: e.target.value }))} className="mr-3 h-7 px-2 rounded border border-stone-300 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30" />
-            <span className="text-xs text-stone-400">{today}</span>
+          <div key={c.key}>
+            <div className="grid grid-cols-[1fr_160px_100px_96px] items-center px-5 py-2 border-b border-stone-100 bg-amber-50">
+              <span className="text-xs text-stone-500 font-mono mr-3 truncate">{c.key}</span>
+              <input autoFocus aria-label={`${c.key} 的值`} value={draft.value} onChange={typed("value")} onKeyDown={keyDown} className="mr-3 h-7 px-2 rounded border border-stone-300 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30" />
+              <span className="text-xs text-stone-400">{c.updatedAt}</span>
+              {rowBtns}
+            </div>
+            {errorRow}
+          </div>
+        ) : deleting === c.key ? (
+          <div key={c.key} className="grid grid-cols-[1fr_160px_100px_96px] items-center px-5 py-2 border-b border-stone-100 bg-rose-50">
+            <span className="text-xs text-rose-700 truncate pr-3">删除 <span className="font-mono">{c.key}</span>？</span>
+            <span className="text-xs text-stone-500 truncate pr-3">当前值 {c.value}</span>
+            <span />
             <div className="flex gap-1">
-              <button onClick={saveEdit} className="h-7 px-2 rounded bg-emerald-600 text-white text-xs hover:bg-emerald-700">保存</button>
-              <button onClick={cancel} className="h-7 px-2 rounded border border-stone-200 text-xs hover:bg-stone-100">取消</button>
+              <button onClick={() => { deleteConfig(c.key); setDeleting(null); }} className="h-7 px-2 rounded bg-rose-600 text-white text-xs hover:bg-rose-700">删除</button>
+              <button onClick={() => setDeleting(null)} className="h-7 px-2 rounded border border-stone-200 bg-white text-xs hover:bg-stone-100">取消</button>
             </div>
           </div>
         ) : (
-          <div key={c.key} className="grid grid-cols-[1fr_160px_100px_72px] items-center px-5 py-2.5 border-b border-stone-100 last:border-0 hover:bg-stone-50 group">
+          <div key={c.key} className="grid grid-cols-[1fr_160px_100px_96px] items-center px-5 py-2.5 border-b border-stone-100 last:border-0 hover:bg-stone-50 group">
             <span className="text-xs text-stone-700 font-mono truncate pr-3">{c.key}</span>
             <span className="text-xs text-stone-500 truncate pr-3">{c.value}</span>
             <span className="text-xs text-stone-400">{c.updatedAt}</span>
             <div className="flex gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity">
-              <button onClick={() => startEdit(c)} className="w-7 h-7 rounded border border-stone-200 hover:bg-stone-100 flex items-center justify-center text-stone-500">
+              <button onClick={() => startEdit(c)} aria-label={`修改 ${c.key}`} className="w-7 h-7 rounded border border-stone-200 hover:bg-stone-100 flex items-center justify-center text-stone-500">
                 <Pencil className="w-3 h-3" />
               </button>
-              <button onClick={() => setConfigs((prev) => prev.filter((x) => x.key !== c.key))} className="w-7 h-7 rounded border border-stone-200 hover:bg-rose-50 hover:border-rose-200 flex items-center justify-center text-stone-400 hover:text-rose-500">
+              <button onClick={() => { setDeleting(c.key); cancel(); }} aria-label={`删除 ${c.key}`} className="w-7 h-7 rounded border border-stone-200 hover:bg-rose-50 hover:border-rose-200 flex items-center justify-center text-stone-400 hover:text-rose-500">
                 <Trash2 className="w-3 h-3" />
               </button>
             </div>
           </div>
         )
       ))}
+      {!configs.length && !adding && <div className="px-5 py-6 text-center text-xs text-stone-400">暂无配置项</div>}
       </div></div>
     </div>
   );
@@ -393,25 +459,30 @@ function Card({ title, desc, children }: { title: string; desc?: string; childre
   );
 }
 
-function Field({ label, className, children }: { label: string; className?: string; children: React.ReactNode }) {
+function Field({ label, className, error, children }: { label: string; className?: string; error?: string; children: React.ReactNode }) {
   return (
     <label className={`block ${className ?? ""}`}>
       <span className="text-xs text-stone-500">{label}</span>
       <div className="mt-1">{children}</div>
+      {error && <div className="mt-1 text-xs text-rose-600">{error}</div>}
     </label>
   );
 }
 
-function SaveRow({ label = "保存" }: { label?: string }) {
+/** 保存 for one card: enabled once something is edited, with 撤销修改 to go back to what is saved. */
+function SaveRow({ dirty, saved, onSave, onReset }: { dirty: boolean; saved: boolean; onSave: () => void; onReset: () => void }) {
   return (
-    <div className="flex justify-end pt-2 border-t border-stone-100">
-      <button className="h-8 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm">
-        {label}
+    <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-stone-100">
+      {saved && !dirty && <span role="status" className="mr-auto flex basis-full items-center gap-1 text-sm text-emerald-700 sm:basis-auto"><Check className="w-4 h-4" /> 已保存，已记入审计日志</span>}
+      {dirty && <span className="mr-auto basis-full text-xs text-amber-700 sm:basis-auto">有未保存的修改</span>}
+      {dirty && <button type="button" onClick={onReset} className="h-8 px-3 rounded-lg border border-stone-200 hover:bg-stone-50 text-sm text-stone-600">撤销修改</button>}
+      <button type="button" onClick={onSave} disabled={!dirty} className="h-8 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm disabled:cursor-not-allowed disabled:opacity-50">
+        保存
       </button>
     </div>
   );
 }
 
-function inp() {
-  return "w-full h-9 px-3 rounded-lg border border-stone-200 bg-stone-50 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500";
+function inp(error?: string) {
+  return `w-full h-9 px-3 rounded-lg border bg-stone-50 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 ${error ? "border-rose-400" : "border-stone-200"}`;
 }
