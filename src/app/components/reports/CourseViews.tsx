@@ -55,10 +55,15 @@ export function Heatmap({ slots, source, emptyText = "当前筛选下没有小�
 export function CourseTable({ rows, source, onAll, detailed = false }: { rows: CourseRow[]; source?: PeriodFigures["classesSource"]; onAll: () => void; detailed?: boolean }) {
   const columns = detailed ? 6 : 5;
   const totals = rows.reduce((sum, row) => ({ sessions: sum.sessions + row.sessions, attended: sum.attended + row.attended }), { sessions: 0, attended: 0 });
+  // 满班率 as a meter, the same in the table and in the phone cards.
+  const fillOf = (course: CourseRow) => course.fill == null
+    ? <span className="text-xs text-stone-500">1 对 1，不计满班率</span>
+    : <div className="flex items-center gap-2"><Meter value={course.fill} tone={course.low ? "rose" : "emerald"} /><span className="w-9 tabular-nums text-stone-700">{course.fill}%</span>{course.low && <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] text-rose-700">偏低</span>}</div>;
   return (
     <section className={`${cardClass} overflow-hidden`}>
       <CardHeader title="课程表现" subtitle={`按区间排课与实际出勤汇总${sampleTag(source)}`} action={{ label: "查看全部课程", onClick: onAll }} />
-      <div className="relative overflow-x-auto">
+      {/* A table from 768px up; on a phone each course is a card. */}
+      <div className="relative hidden overflow-x-auto md:block">
         <table className="w-full min-w-[700px] text-sm">
           <thead className={tableHeadClass}>
             <tr>
@@ -78,11 +83,7 @@ export function CourseTable({ rows, source, onAll, detailed = false }: { rows: C
                 <td className="px-4"><TypeTag type={course.type} /></td>
                 <td className="px-4 text-right tabular-nums text-stone-700">{course.sessions}</td>
                 {detailed && <td className="px-4 text-right tabular-nums text-stone-700">{course.attended.toLocaleString()}</td>}
-                <td className="px-4">
-                  {course.fill == null
-                    ? <span className="text-xs text-stone-500">1 对 1，不计满班率</span>
-                    : <div className="flex items-center gap-2"><Meter value={course.fill} tone={course.low ? "rose" : "emerald"} /><span className="w-9 tabular-nums text-stone-700">{course.fill}%</span>{course.low && <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] text-rose-700">偏低</span>}</div>}
-                </td>
+                <td className="px-4">{fillOf(course)}</td>
                 <td className="px-5 text-right tabular-nums">{course.attendance == null ? "—" : `${course.attendance.toFixed(1)}%`}</td>
               </tr>
             ))}
@@ -100,6 +101,17 @@ export function CourseTable({ rows, source, onAll, detailed = false }: { rows: C
           )}
         </table>
       </div>
+      <ul aria-label="课程表现" className="divide-y divide-stone-100 md:hidden">
+        {rows.length === 0 && <li className="px-5 py-10 text-center text-sm text-stone-500">本期当前筛选下暂无上课记录</li>}
+        {rows.map((course) => (
+          <li key={course.id} className="px-5 py-3">
+            <div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="font-medium text-stone-900">{course.name}</div><div className="mt-0.5 text-xs text-stone-500">{course.meta}</div></div><TypeTag type={course.type} /></div>
+            <div className="mt-2">{fillOf(course)}</div>
+            <div className="mt-1.5 flex gap-4 text-xs text-stone-500"><span>节数 <span className="tabular-nums text-stone-800">{course.sessions}</span></span>{detailed && <span>出勤人次 <span className="tabular-nums text-stone-800">{course.attended.toLocaleString()}</span></span>}<span>出勤率 <span className="tabular-nums text-stone-800">{course.attendance == null ? "—" : `${course.attendance.toFixed(1)}%`}</span></span></div>
+          </li>
+        ))}
+        {detailed && rows.length > 0 && <li className="flex gap-4 bg-stone-50 px-5 py-3 text-sm text-stone-700"><span className="font-medium">合计</span><span>节数 <span className="font-medium tabular-nums">{totals.sessions}</span></span><span>出勤人次 <span className="font-medium tabular-nums">{totals.attended.toLocaleString()}</span></span></li>}
+      </ul>
     </section>
   );
 }

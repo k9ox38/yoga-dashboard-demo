@@ -55,8 +55,9 @@ export function MemberBenefitLog({ member }: { member: Member }) {
         </SelectMenu>
         <span className="text-sm text-slate-500">共 {entries.length} 条流水</span>
       </div>
-      <div className="overflow-x-auto px-5">
-        <table className="w-full min-w-[760px] text-left text-sm">
+      {/* A table from 768px up; on a phone each entry is a card. */}
+      <div className="hidden overflow-x-auto px-5 md:block">
+        <table className="w-full min-w-[640px] text-left text-sm">
           <thead className="bg-slate-50 text-slate-600"><tr>{["时间", "卡项", "变动", "变动后", "说明"].map((item) => <th key={item} className={headClass}>{item}</th>)}</tr></thead>
           <tbody>
             {visible.map((entry) => (
@@ -72,6 +73,16 @@ export function MemberBenefitLog({ member }: { member: Member }) {
           </tbody>
         </table>
       </div>
+      <ul aria-label="权益流水" className="divide-y divide-slate-100 px-5 md:hidden">
+        {visible.map((entry) => (
+          <li key={entry.id} className={`py-3 ${entry.opening ? "-mx-5 bg-slate-50/70 px-5" : ""}`}>
+            <div className="flex items-baseline justify-between gap-3"><span className="min-w-0 text-slate-900">{entry.card}</span><span className={`shrink-0 font-medium tabular-nums ${CHANGE_COLOR[entry.direction]}`}>{entry.change}</span></div>
+            <div className="mt-0.5 flex justify-between gap-3 text-xs text-slate-500"><span className="tabular-nums">{entry.time.slice(0, 16)}</span><span className="shrink-0">变动后 {entry.balance ?? "—"}</span></div>
+            <div className="mt-1 text-sm text-slate-700">{entry.reason}</div><div className="text-xs text-slate-500">{entry.actor}</div>
+          </li>
+        ))}
+        {!visible.length && <li className="py-12 text-center text-slate-500">该卡项暂无流水</li>}
+      </ul>
       <Footer note="期初余额之后的变动逐笔记录余额" current={current} pages={pages} onPage={setPage} />
     </>
   );
@@ -84,7 +95,7 @@ export function MemberOperationLog({ member }: { member: Member }) {
   if (!member.activities.length) return <Empty icon={History} title="暂无操作记录" detail="预约、签到、购卡和资料修改会记录在这里。" />;
   return (
     <>
-      <div className="overflow-x-auto px-5 pt-4">
+      <div className="hidden overflow-x-auto px-5 pt-4 md:block">
         <table className="w-full min-w-[620px] text-left text-sm">
           <thead className="bg-slate-50 text-slate-600"><tr>{["时间", "操作", "操作人"].map((item) => <th key={item} className={headClass}>{item}</th>)}</tr></thead>
           <tbody>{visible.map((activity) => (
@@ -96,6 +107,14 @@ export function MemberOperationLog({ member }: { member: Member }) {
           ))}</tbody>
         </table>
       </div>
+      <ul aria-label="操作记录" className="divide-y divide-slate-100 px-5 pt-2 md:hidden">
+        {visible.map((activity) => (
+          <li key={activity.id} className="py-3">
+            <div className="text-sm text-slate-900">{activity.description}</div>
+            <div className="mt-0.5 text-xs text-slate-500"><span className="tabular-nums">{activity.time.slice(0, 16)}</span> · {activity.actor}</div>
+          </li>
+        ))}
+      </ul>
       <Footer note={`共 ${member.activities.length} 条操作记录`} current={current} pages={pages} onPage={setPage} />
     </>
   );

@@ -198,7 +198,7 @@ export function AuditLog() {
 
       {/* Table */}
       <div className="bg-white rounded-xl border border-stone-200 overflow-hidden">
-        <div className="overflow-x-auto"><div className="min-w-[860px]">
+        <div className="hidden overflow-x-auto md:block"><div className="min-w-[860px]">
         <div className="grid grid-cols-[80px_80px_100px_80px_130px_148px_1fr_60px] px-4 py-2.5 bg-stone-50 border-b border-stone-100 text-xs text-stone-500">
           <div>ID</div>
           <div>操作类型</div>
@@ -241,6 +241,19 @@ export function AuditLog() {
           </div>
         ))}
         </div></div>
+        {/* On a phone each entry is a card: what happened first, then who, when and on what. */}
+        <ul aria-label="审计日志" className="divide-y divide-stone-100 md:hidden">
+          {filtered.length === 0 && <li className="py-16 text-center text-sm text-stone-400">{liveOnly && !liveCount ? "本次还没有操作" : "无匹配日志记录"}</li>}
+          {visible.map((l) => (
+            <li key={l.id}>
+              <button type="button" onClick={() => setDetail(l)} className="w-full px-4 py-3 text-left hover:bg-stone-50">
+                <div className="flex items-center gap-2 text-xs"><Badge cls={actionBadge[l.actionType]}>{l.actionType}</Badge><span className={`px-1.5 py-0.5 rounded ${objBadge[l.objectType]}`}>{l.objectType}</span>{isLive(l) && <span className="rounded bg-emerald-50 px-1 text-[10px] text-emerald-700">本次</span>}<span className="ml-auto font-mono text-stone-400">{l.number.slice(-4)}</span></div>
+                <div className="mt-1.5 text-sm text-stone-800">{l.description}</div>
+                <div className="mt-1 text-xs text-stone-500">{l.operator} · {l.operatorRole} · <span className="font-mono tabular-nums">{l.timestamp.slice(0, 16)}</span></div>
+              </button>
+            </li>
+          ))}
+        </ul>
 
         {/* Footer */}
         <div className="px-4 py-2.5 bg-stone-50 border-t border-stone-100 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">

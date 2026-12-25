@@ -268,7 +268,7 @@ export function Reconciliation() {
       </div>
 
       {/* Table */}
-      <div className="bg-white rounded-xl border border-stone-200 overflow-hidden"><div className="overflow-x-auto"><div className="min-w-[860px]">
+      <div className="bg-white rounded-xl border border-stone-200 overflow-hidden"><div className="hidden overflow-x-auto md:block"><div className="min-w-[860px]">
         <div className="grid grid-cols-[76px_minmax(0,1fr)_104px_150px_84px_minmax(0,1fr)_128px] gap-x-3 px-4 py-2.5 bg-stone-50 border-b border-stone-100 text-xs text-stone-500">
           <div>渠道</div><div>渠道流水号</div><div className="text-right">金额（CNY）</div>
           <div>交易时间</div><div>匹配状态</div><div>匹配订单</div><div className="text-right">操作</div>
@@ -315,6 +315,23 @@ export function Reconciliation() {
           </div>
         ))}
         </div></div>
+        {/* On a phone each payment is a card: channel, amount, status, order and its buttons. */}
+        <ul aria-label="对账流水" className="divide-y divide-stone-100 md:hidden">
+          {filtered.length === 0 && <li className="py-16 text-center text-sm text-stone-400">暂无匹配记录</li>}
+          {filtered.map((r) => (
+            <li key={r.id} className={`px-4 py-3 ${statusRowLeft[r.matchStatus]} ${statusRowBg[r.matchStatus]}`}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0"><span className={`text-xs px-2 py-0.5 rounded ${channelBadge[r.channel]}`}>{r.channel}</span><div className="mt-1 truncate font-mono text-xs text-stone-500">{r.channelTradeNo}</div></div>
+                <div className="shrink-0 text-right"><span className={`text-sm font-medium tabular-nums ${isRefund(r) ? "text-rose-600" : "text-stone-900"}`}>{isRefund(r) ? "−" : ""}¥{r.amount.toLocaleString()}</span>{isRefund(r) && <div className="text-[11px] text-rose-500">退款</div>}{r.matchStatus === "金额不符" && r.matchedAmount && <div className="text-xs text-rose-500">≠ ¥{r.matchedAmount.toLocaleString()}</div>}</div>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-500"><span className={`whitespace-nowrap px-2 py-0.5 rounded-full ${statusBadge[r.matchStatus]}`}>{r.matchStatus}</span>{r.matchedOrderNo && <span className="font-mono">→ {r.matchedOrderNo}</span>}<span className="font-mono tabular-nums">{r.tradeTime}</span></div>
+              <div className="mt-2 flex gap-2">
+                <button onClick={() => setModal({ kind: "detail", record: r })} className="h-8 px-3 rounded-md border border-stone-200 bg-white text-xs text-stone-700 flex items-center gap-1"><Eye className="w-3 h-3" /> 详情</button>
+                {r.matchStatus !== "已匹配" && <button onClick={() => setModal({ kind: "manual_match", record: r })} className="h-8 px-3 rounded-md border border-emerald-200 bg-emerald-50 text-xs text-emerald-700 flex items-center gap-1"><Link2 className="w-3 h-3" /> 匹配</button>}
+              </div>
+            </li>
+          ))}
+        </ul>
 
         <div className="px-4 py-2.5 bg-stone-50 border-t border-stone-100 flex items-center justify-between text-xs text-stone-400">
           <span>共 {filtered.length} 条记录</span>
