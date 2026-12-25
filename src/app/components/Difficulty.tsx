@@ -7,13 +7,14 @@ import { DIFFICULTY_LEVELS, clampDifficulty, difficultyLabel } from "../lib/diff
 export function DifficultyStars({ value, showLabel = true, className }: { value: number; showLabel?: boolean; className?: string }) {
   const level = clampDifficulty(value);
   return (
-    <span className={cn("inline-flex items-center gap-1.5", className)} role="img" aria-label={`难度 ${level} 星，${difficultyLabel(level)}`}>
+    <span className={cn("inline-flex shrink-0 items-center gap-1.5", className)} role="img" aria-label={`难度 ${level} 星，${difficultyLabel(level)}`}>
       <span className="flex items-center gap-0.5" aria-hidden>
         {DIFFICULTY_LEVELS.map((n) => (
           <Star key={n} className={cn("size-3", n <= level ? "fill-amber-400 text-amber-400" : "fill-stone-100 text-stone-200")} />
         ))}
       </span>
-      {showLabel && <span className="text-xs text-stone-500" aria-hidden>{difficultyLabel(level)}</span>}
+      {/* Kept on one line: in a narrow card the label would otherwise break one character per line. */}
+      {showLabel && <span className="whitespace-nowrap text-xs text-stone-500" aria-hidden>{difficultyLabel(level)}</span>}
     </span>
   );
 }
