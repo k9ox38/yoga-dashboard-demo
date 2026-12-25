@@ -57,19 +57,21 @@ export function InstructorDetail({ instructorId }: { instructorId: string }) {
 
   if (!instructor) return <Navigate to="/instructors" replace />;
 
-  const today = localDate(new Date());
   const sevenDaysLater = new Date();
   sevenDaysLater.setDate(sevenDaysLater.getDate() + 7);
   const sevenDayKey = localDate(sevenDaysLater);
   const instructorSessions = sessions.filter((session) => session.instructor === instructor.name);
-  const upcoming = instructorSessions.filter((session) => session.date >= today).sort((a, b) => `${a.date}${a.start}`.localeCompare(`${b.date}${b.start}`));
-  const history = instructorSessions.filter((session) => session.date < today).sort((a, b) => `${b.date}${b.start}`.localeCompare(`${a.date}${a.start}`));
+  // Upcoming until it starts (the same rule as 停用's check): a class that started this morning is
+  // history, not 下一节课.
+  const upcoming = coachUpcomingClasses(instructor.name, sessions, localDateTime());
+  const upcomingIds = new Set(upcoming.map((session) => session.id));
+  const history = instructorSessions.filter((session) => !upcomingIds.has(session.id)).sort((a, b) => `${b.date}${b.start}`.localeCompare(`${a.date}${a.start}`));
   const nextSession = upcoming[0] ?? null;
   const futureSevenDays = upcoming.filter((session) => session.date <= sevenDayKey);
   const formatOf = (session: ClassSession) => templates.find((template) => template.id === session.classId)?.format ?? "团课";
   const classNameOf = (session: ClassSession) => templates.find((template) => template.id === session.classId)?.name ?? "未关联课程";
   // 停用 waits until these are reassigned to another coach or cancelled.
-  const pendingClasses = instructor ? coachUpcomingClasses(instructor.name, sessions, localDateTime()) : [];
+  const pendingClasses = upcoming;
   const blockedStop = instructor?.status === "启用" && pendingClasses.length > 0;
   const bookedOf = (session: ClassSession) => Math.max(session.booked, reservations.filter((reservation) => reservation.sessionId === session.id && reservation.status !== "已取消").length);
   const teachingTypes = Array.from(new Set(instructorSessions.map(formatOf)));
@@ -177,7 +179,7 @@ function SessionTable({ sessions, classNameOf, formatOf, bookedOf, onView, empty
   empty: string;
   history?: boolean;
 }) {
-  return <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="bg-stone-50 text-stone-500"><tr>{["课程", "时间", "教室", "已约人数", "状态", "操作"].map((item) => <th key={item} className="px-6 py-3 font-medium">{item}</th>)}</tr></thead><tbody>{sessions.map((session) => <tr key={session.id} className="border-t border-stone-100"><td className="px-6 py-4"><div className="font-medium text-stone-800">{classNameOf(session)}</div><div className="mt-1 text-xs text-stone-400">{formatOf(session) === "团课" ? "小班课" : "私教课"}</div></td><td className="px-6 py-4 tabular-nums text-stone-600">{session.date} {session.start}–{session.end}</td><td className="px-6 py-4 text-stone-600">{session.room}</td><td className="px-6 py-4 text-stone-600">{bookedOf(session)} 人</td><td className="px-6 py-4"><span className={`rounded-full px-2.5 py-1 text-xs ${history ? "bg-stone-100 text-stone-500" : session.isVisible ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{history ? "已结束" : session.isVisible ? "待上课" : "未发布"}</span></td><td className="px-6 py-4"><Button variant="link" className="h-auto p-0 text-emerald-700" onClick={() => onView(session)}>查看名单</Button></td></tr>)}</tbody></table>{!sessions.length && <div className="py-14 text-center text-sm text-stone-400">{empty}</div>}</div>;
+  return <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="bg-stone-50 text-stone-500"><tr>{["课程", "时间", "教室", "已约人数", "状态", "操作"].map((item) => <th key={item} className="px-6 py-3 font-medium">{item}</th>)}</tr></thead><tbody>{sessions.map((session) => <tr key={session.id} className="border-t border-stone-100"><td className="px-6 py-4"><div className="font-medium text-stone-800">{classNameOf(session)}</div><div className="mt-1 text-xs text-stone-400">{formatOf(session) === "团课" ? "小班课" : "私教课"}</div></td><td className="px-6 py-4 tabular-nums text-stone-600">{session.date} {session.start}–{session.end}</td><td className="px-6 py-4 text-stone-600">{session.room}</td><td className="px-6 py-4 text-stone-600">{bookedOf(session)} 人</td><td className="px-6 py-4">{(() => { const running = history && `${session.date} ${session.end}` > localDateTime().slice(0, 16); return <span className={`rounded-full px-2.5 py-1 text-xs ${running ? "bg-blue-50 text-blue-700" : history ? "bg-stone-100 text-stone-500" : session.isVisible ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{running ? "进行中" : history ? "已结束" : session.isVisible ? "待上课" : "未发布"}</span>; })()}</td><td className="px-6 py-4"><Button variant="link" className="h-auto p-0 text-emerald-700" onClick={() => onView(session)}>查看名单</Button></td></tr>)}</tbody></table>{!sessions.length && <div className="py-14 text-center text-sm text-stone-400">{empty}</div>}</div>;
 }
 
 function Pagination({ page, pages, total, onChange }: { page: number; pages: number; total: number; onChange: (page: number) => void }) {
