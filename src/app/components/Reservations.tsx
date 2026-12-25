@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { CalendarDays, Users, UserRound, Clock3, Plus, Search, ChevronLeft, ChevronRight, Info, CheckCircle2, X } from "lucide-react";
 import type { Reservation } from "./data";
@@ -89,6 +89,17 @@ export function Reservations() {
   const pages = Math.max(1, Math.ceil(filtered.length / 5));
   const currentPage = Math.min(page, pages);
   const visible = filtered.slice((currentPage - 1) * 5, currentPage * 5);
+  // A booking's buttons, the same in the table and in the phone cards.
+  const actionsOf = (record: (typeof visible)[number]): Array<{ label: string; onClick: () => void; tone?: "primary" | "amber" }> => [
+    { label: "查看", onClick: () => { setNotice(""); setDrawer(record); } },
+    ...(record.status === "已确认" ? [
+      ...(canCheckIn(record, now) ? [{ label: "签到", tone: "primary" as const, onClick: () => updateStatus(record.id, "已签到") }] : []),
+      ...(canMarkAbsent(record, now) ? [{ label: "缺席", tone: "amber" as const, onClick: () => updateStatus(record.id, "未到") }] : []),
+      { label: "取消", onClick: () => { setCancelId(record.id); setDrawer(record); } },
+    ] : []),
+    ...(record.status === "未到" ? [{ label: "补签到", tone: "primary" as const, onClick: () => updateStatus(record.id, "已签到") }] : []),
+  ];
+  const statusTags = (record: (typeof visible)[number]) => <>{record.lateCancel && <span className="ml-1.5 whitespace-nowrap rounded-full bg-rose-50 px-2 py-0.5 text-[11px] text-rose-600">迟取消</span>}{record.noShowCharged && <span className="ml-1.5 whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700">已扣次</span>}</>;
   const updateStatus = (id: string, status: Reservation["status"]) => {
     const booking = reservations.find((item) => item.id === id);
     const late = booking?.status === "未到";
@@ -253,7 +264,9 @@ export function Reservations() {
         <div role="tablist" aria-label="预约类型" className="flex gap-6 border-b border-slate-100 px-6">
           {["全部预约", "小班课", "私教课"].map((type) => <button role="tab" aria-selected={tab === type} key={type} onClick={() => { setTab(type); setPage(1); }} className={`border-b-[3px] px-2 py-5 text-sm transition ${tab === type ? "border-emerald-600 font-semibold text-emerald-700" : "border-transparent text-slate-600 hover:text-emerald-700"}`}>{type}</button>)}
         </div>
-        <div className="overflow-x-auto">
+        <div>
+          {/* A table from 768px up; on a phone each booking is a card with its facts and buttons. */}
+          <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[960px] text-left text-sm">
             <thead className="bg-slate-50/90 text-slate-600"><tr>{["学员", "课程 / 类型", "上课时间", "老师", "权益处理", "预约状态", "操作"].map((heading) => <th key={heading} className="whitespace-nowrap px-5 py-4 font-medium first:pl-6">{heading}</th>)}</tr></thead>
             <tbody>{visible.map((record) => <tr key={record.id} className={`border-b border-slate-100 transition hover:bg-slate-50/60 ${record.id === markedId ? "bg-emerald-50/70" : ""}`}>
@@ -262,10 +275,23 @@ export function Reservations() {
               <td className="whitespace-nowrap px-5 py-5 tabular-nums">{record.date.slice(5, 7)}月{record.date.slice(8, 10)}日 {record.time}{record.session?.end ? ` – ${record.session.end}` : ""}</td>
               <td className="whitespace-nowrap px-5 py-5">{record.teacher}</td>
               <td className="whitespace-nowrap px-5 py-5">{record.outcome}{record.pack && <div className="mt-0.5 text-xs text-slate-400">{record.pack}</div>}</td>
-              <td className="px-5 py-5"><span className={`inline-flex min-w-18 justify-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium ${statusStyles[record.status]}`}>{statusLabels[record.status]}</span>{record.lateCancel && <span className="ml-1.5 whitespace-nowrap rounded-full bg-rose-50 px-2 py-0.5 text-[11px] text-rose-600">迟取消</span>}{record.noShowCharged && <span className="ml-1.5 whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700">已扣次</span>}</td>
-              <td className="whitespace-nowrap px-5 py-5 text-emerald-700"><div className="flex items-center gap-3"><button className="hover:underline" onClick={() => { setNotice(""); setDrawer(record); }}>查看</button>{record.status === "已确认" && <>{canCheckIn(record, now) && <><span className="text-slate-300">|</span><button className="hover:underline" onClick={() => updateStatus(record.id, "已签到")}>签到</button></>}{canMarkAbsent(record, now) && <><span className="text-slate-300">|</span><button className="text-amber-700 hover:underline" onClick={() => updateStatus(record.id, "未到")}>缺席</button></>}<span className="text-slate-300">|</span><button className="hover:underline" onClick={() => { setCancelId(record.id); setDrawer(record); }}>取消</button></>}{record.status === "未到" && <><span className="text-slate-300">|</span><button className="hover:underline" onClick={() => updateStatus(record.id, "已签到")}>补签到</button></>}</div></td>
+              <td className="px-5 py-5"><span className={`inline-flex min-w-18 justify-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium ${statusStyles[record.status]}`}>{statusLabels[record.status]}</span>{statusTags(record)}</td>
+              <td className="whitespace-nowrap px-5 py-5 text-emerald-700"><div className="flex items-center gap-3">{actionsOf(record).map((action, index) => <Fragment key={action.label}>{index > 0 && <span className="text-slate-300">|</span>}<button className={`hover:underline ${action.tone === "amber" ? "text-amber-700" : ""}`} onClick={action.onClick}>{action.label}</button></Fragment>)}</div></td>
             </tr>)}</tbody>
           </table>
+          </div>
+          <ul aria-label="预约列表" className="divide-y divide-slate-100 md:hidden">{visible.map((record) => <li key={record.id} className={`px-4 py-4 ${record.id === markedId ? "bg-emerald-50/70" : ""}`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="truncate font-medium text-slate-900">{record.member}<span className="ml-2 text-xs font-normal text-slate-500">{record.memberInfo?.phone ?? ""}</span></p>
+                <p className="mt-1 flex flex-wrap items-center gap-2"><span className="font-medium text-slate-800">{record.className}</span><span className={`rounded-lg px-2 py-0.5 text-xs ${record.type === "私教课" ? "bg-blue-50 text-blue-800" : "bg-booking-soft text-emerald-700"}`}>{record.type}</span></p>
+              </div>
+              <div className="flex shrink-0 flex-wrap justify-end gap-y-1"><span className={`inline-flex whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium ${statusStyles[record.status]}`}>{statusLabels[record.status]}</span>{statusTags(record)}</div>
+            </div>
+            <p className="mt-2 text-xs tabular-nums text-slate-500">{record.date.slice(5, 7)}月{record.date.slice(8, 10)}日 {record.time}{record.session?.end ? ` – ${record.session.end}` : ""} · {record.teacher}</p>
+            <p className="mt-1 text-xs text-slate-500">权益处理：{record.outcome}{record.pack ? ` · ${record.pack}` : ""}</p>
+            <div className="mt-3 flex flex-wrap gap-2">{actionsOf(record).map((action) => <button key={action.label} onClick={action.onClick} className={`h-8 rounded-md px-3 text-xs ${action.tone === "primary" ? "bg-emerald-600 text-white" : action.tone === "amber" ? "border border-amber-300 text-amber-800" : "border border-slate-200 text-slate-700"}`}>{action.label}</button>)}</div>
+          </li>)}</ul>
           {visible.length === 0 && <div className="py-16 text-center text-sm text-slate-500">没有符合条件的预约，请调整筛选条件。</div>}
         </div>
         <div className="flex items-center justify-between gap-3 px-4 py-4 sm:px-6"><span className="shrink-0 whitespace-nowrap text-xs text-slate-500">共 {filtered.length} 条</span><nav aria-label="预约分页" className="flex gap-2"><button aria-label="上一页" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)} className="flex size-8 items-center justify-center rounded-md border border-slate-200 hover:bg-slate-50 disabled:opacity-35"><ChevronLeft className="size-4" /></button>{/* On a phone: "4 / 8" between the arrows instead of a button per page. */}<span className="flex min-w-14 items-center justify-center text-xs tabular-nums text-slate-600 sm:hidden">{currentPage} / {pages}</span>{Array.from({ length: pages }, (_, index) => index + 1).map((number) => <button key={number} aria-label={`第 ${number} 页`} aria-current={number === currentPage ? "page" : undefined} onClick={() => setPage(number)} className={`hidden size-8 rounded-md border text-xs sm:block ${number === currentPage ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-200 hover:bg-slate-50"}`}>{number}</button>)}<button aria-label="下一页" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)} className="flex size-8 items-center justify-center rounded-md border border-slate-200 hover:bg-slate-50 disabled:opacity-35"><ChevronRight className="size-4" /></button></nav></div>

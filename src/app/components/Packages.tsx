@@ -147,25 +147,42 @@ function CardsTab({ cards, members }: { cards: UserCard[]; members: Member[] }) 
     setMenuId(null);
   };
 
+  // One member's cards and what can be done with them, the same in the table and in the phone cards.
+  const rowOf = (member: (typeof visible)[number]) => {
+    const memberCards = cardsFor(member.id);
+    const pass = memberCards.find((card) => card.product.type === "pass");
+    // Every 私教 pack, newest first, as for 小班 packs: their 可用 add up to 会员管理's.
+    const privateCards = memberCards.filter((card) => card.product.scope === "private" && !card.refunded);
+    // 小班课 class packs, newest first; a refunded one is no longer the member's.
+    const groupPacks = memberCards.filter((card) => card.product.type === "class_pack" && card.product.scope !== "private" && !card.refunded);
+    const activeCard = memberCards.find((card) => cardStatus(card, card.product) === "生效中");
+    const extensionCard = pass && cardStatus(pass, pass.product) === "生效中" ? pass : undefined;
+    // Any class pack can have its count corrected, 小班 or 私教; one menu line per pack.
+    const adjustable = memberCards.filter((card) => card.product.type === "class_pack" && !card.refunded);
+    return { memberCards, pass, privateCards, groupPacks, activeCard, extensionCard, adjustable };
+  };
+  const cardMenu = (member: (typeof visible)[number], position: string) => {
+    const { activeCard, extensionCard, adjustable } = rowOf(member);
+    return <><button className="fixed inset-0 z-10 cursor-default" aria-label="关闭菜单" onClick={() => setMenuId(null)} /><div className={`absolute ${position} z-20 w-60 rounded-lg border border-stone-200 bg-white p-1.5 shadow-lg`}>
+      {extensionCard && <MenuButton onClick={() => { setAction({ card: extensionCard, kind: "extend" }); setMenuId(null); }}>延期</MenuButton>}
+      {activeCard && <MenuButton onClick={() => freeze(activeCard)}>{activeCard.frozen ? "解冻" : "冻结"}</MenuButton>}
+      {adjustable.map((card) => <MenuButton key={card.id} onClick={() => { setAction({ card, kind: "adjust" }); setMenuId(null); }}>调整次数 · {card.product.name}<span className="block text-xs text-stone-400">{card.purchasedAt.slice(5, 10)} 购 · 余 {card.remainingSessions ?? 0} 次</span></MenuButton>)}
+      {!extensionCard && !activeCard && !adjustable.length && <div className="px-3 py-2 text-xs text-stone-400">暂无可用操作</div>}
+    </div></>;
+  };
+
   return <div className="space-y-4">
     {notice && <Notice>{notice}</Notice>}
     <div className={`${cardClass} flex items-end gap-3 p-4`}><label className="w-full max-w-sm"><span className="mb-1.5 block text-xs text-stone-600">会员</span><span className="relative block"><Search className="absolute left-3 top-3 size-4 text-stone-400" /><input value={keyword} onChange={(event) => { setKeyword(event.target.value); setPage(1); }} placeholder="搜索会员姓名或手机号" className={`${inputClass} pl-9`} /></span></label></div>
     <section className={`${cardClass} overflow-visible`}>
       <div className="border-b border-stone-200 px-5 py-4"><h2 className="font-semibold text-stone-900">用户卡包</h2></div>
-      <div className="overflow-x-auto">
+      <div>
+        {/* A table from 768px up; on a phone each member is a card with their cards and buttons. */}
+        <div className="hidden overflow-x-auto md:block">
         <table className="w-full min-w-[1100px] text-left text-sm">
           <thead className="bg-stone-50 text-stone-600"><tr>{["会员", "月卡 / 季卡", "小班课时包", "私教课时", "最近购买", "操作"].map((item) => <th key={item} className="px-5 py-3 font-medium">{item}</th>)}</tr></thead>
           <tbody>{visible.map((member) => {
-            const memberCards = cardsFor(member.id);
-            const pass = memberCards.find((card) => card.product.type === "pass");
-            // Every 私教 pack, newest first, as for 小班 packs: their 可用 add up to 会员管理's.
-            const privateCards = memberCards.filter((card) => card.product.scope === "private" && !card.refunded);
-            // 小班课 class packs, newest first; a refunded one is no longer the member's.
-            const groupPacks = memberCards.filter((card) => card.product.type === "class_pack" && card.product.scope !== "private" && !card.refunded);
-            const activeCard = memberCards.find((card) => cardStatus(card, card.product) === "生效中");
-            const extensionCard = pass && cardStatus(pass, pass.product) === "生效中" ? pass : undefined;
-            // Any class pack can have its count corrected, 小班 or 私教; one menu line per pack.
-            const adjustable = memberCards.filter((card) => card.product.type === "class_pack" && !card.refunded);
+            const { memberCards, pass, privateCards, groupPacks } = rowOf(member);
             return <tr key={member.id} className="h-16 border-t border-stone-100 hover:bg-stone-50/70">
               <td className="px-5"><div className="font-semibold text-stone-900">{member.name}</div><div className="mt-0.5 text-xs text-stone-400">{member.phone}</div></td>
               <td className="px-5">{pass ? <CardCell card={pass} /> : <span className="text-stone-400">—</span>}</td>
@@ -175,16 +192,25 @@ function CardsTab({ cards, members }: { cards: UserCard[]; members: Member[] }) 
                 {member.frozen > 0 && <div className="text-xs text-stone-500">预约冻结 {member.frozen} 次</div>}</div> : <span className="text-stone-400">—</span>}</td>
               <td className="px-5 text-stone-600">{memberCards[0]?.purchasedAt ?? "—"}</td>
               <td className="relative px-5"><TextActions actions={[["详情", () => setDetail(member)], ["更多", () => setMenuId(menuId === member.id ? null : member.id)]]} />
-                {menuId === member.id && <><button className="fixed inset-0 z-10 cursor-default" aria-label="关闭菜单" onClick={() => setMenuId(null)} /><div className="absolute right-5 top-12 z-20 w-60 rounded-lg border border-stone-200 bg-white p-1.5 shadow-lg">
-                  {extensionCard && <MenuButton onClick={() => { setAction({ card: extensionCard, kind: "extend" }); setMenuId(null); }}>延期</MenuButton>}
-                  {activeCard && <MenuButton onClick={() => freeze(activeCard)}>{activeCard.frozen ? "解冻" : "冻结"}</MenuButton>}
-                  {adjustable.map((card) => <MenuButton key={card.id} onClick={() => { setAction({ card, kind: "adjust" }); setMenuId(null); }}>调整次数 · {card.product.name}<span className="block text-xs text-stone-400">{card.purchasedAt.slice(5, 10)} 购 · 余 {card.remainingSessions ?? 0} 次</span></MenuButton>)}
-                  {!extensionCard && !activeCard && !adjustable.length && <div className="px-3 py-2 text-xs text-stone-400">暂无可用操作</div>}
-                </div></>}
+                {menuId === member.id && cardMenu(member, "right-5 top-12")}
               </td>
             </tr>;
           })}</tbody>
         </table>
+        </div>
+        <ul aria-label="用户卡包列表" className="divide-y divide-stone-100 md:hidden">{visible.map((member) => {
+          const { memberCards, pass, privateCards, groupPacks } = rowOf(member);
+          return <li key={member.id} className="px-4 py-4">
+            <div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="font-semibold text-stone-900">{member.name}</div><div className="mt-0.5 text-xs text-stone-400">{member.phone}</div></div><div className="shrink-0 text-right text-xs text-stone-500">最近购买<div className="tabular-nums text-stone-700">{memberCards[0]?.purchasedAt ?? "—"}</div></div></div>
+            <dl className="mt-3 space-y-2 text-sm">
+              <div className="flex items-start gap-3"><dt className="w-16 shrink-0 text-xs leading-6 text-stone-500">月卡 / 季卡</dt><dd className="min-w-0">{pass ? <CardCell card={pass} /> : <span className="text-stone-400">—</span>}</dd></div>
+              <div className="flex items-start gap-3"><dt className="w-16 shrink-0 text-xs leading-6 text-stone-500">小班课时包</dt><dd className="min-w-0 space-y-1.5">{groupPacks.length ? groupPacks.map((card) => <CardCell key={card.id} card={card} bought={sameName(groupPacks, card)} />) : <span className="text-stone-400">—</span>}</dd></div>
+              <div className="flex items-start gap-3"><dt className="w-16 shrink-0 text-xs leading-6 text-stone-500">私教课时</dt><dd className="min-w-0 space-y-1.5">{privateCards.length ? <>{privateCards.map((card) => <CardCell key={card.id} card={card} bought={sameName(privateCards, card)} />)}{member.frozen > 0 && <div className="text-xs text-stone-500">预约冻结 {member.frozen} 次</div>}</> : <span className="text-stone-400">—</span>}</dd></div>
+            </dl>
+            <div className="relative mt-3 flex gap-2"><button onClick={() => setDetail(member)} className="h-8 rounded-md bg-emerald-600 px-3 text-xs text-white">详情</button><button onClick={() => setMenuId(menuId === member.id ? null : member.id)} aria-expanded={menuId === member.id} className="h-8 rounded-md border border-stone-200 px-3 text-xs text-stone-700">更多</button>
+              {menuId === member.id && cardMenu(member, "left-0 top-10")}</div>
+          </li>;
+        })}</ul>
         {!visible.length && <div className="py-16 text-center text-sm text-stone-500">没有符合条件的会员卡包</div>}
       </div>
       <div className="flex items-center justify-between border-t border-stone-100 px-5 py-3"><span className="text-xs text-stone-500">共 {filteredMembers.length} 位会员</span><div className="flex items-center gap-2"><button disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)} className="flex size-8 items-center justify-center rounded-lg border border-stone-200 disabled:opacity-40"><ChevronLeft className="size-4" /></button><span className="text-xs text-stone-500">{currentPage} / {pages}</span><button disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)} className="flex size-8 items-center justify-center rounded-lg border border-stone-200 disabled:opacity-40"><ChevronRight className="size-4" /></button></div></div>
