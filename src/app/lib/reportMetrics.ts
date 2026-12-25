@@ -1,6 +1,6 @@
 import { addDays, daysBetween, localDate, parseLocalDate } from "./dates";
 import { computeMonthlyStatus, isMonthlyBookable } from "./cardStatus";
-import { groupPackFor, openGroupPacks } from "./memberCards";
+import { cardPaid, groupPackFor, openGroupPacks, sessionValue, type PricedOrder } from "./memberCards";
 import type { ClassSession, ClassTemplate, Member, PackageProduct, Reservation } from "../components/data";
 import type { DemoOrder, DemoReconRecord } from "./demoCommerce";
 
@@ -257,8 +257,14 @@ export type PrepaidMember = {
   total: number;
 };
 
+/**
+ * What 预收余额 prices cards from: the order ledger (each card at what was paid for it), and the
+ * bookings, so a held 私教 session counts at the value its 签到 will earn (the booking's charge).
+ */
+export type PrepaidPricing = { orders?: PricedOrder[]; reservations?: Pick<Reservation, "memberId" | "status" | "benefit" | "cardId" | "chargeValue">[] };
+
 /** Each member's share of the prepaid balance, largest first; members who are owed nothing are left out. */
-export function prepaidByMember(members: Member[], packages: PackageProduct[], today: string = localDate()): PrepaidMember[] {
+export function prepaidByMember(members: Member[], packages: PackageProduct[], today: string = localDate(), { orders = [], reservations }: PrepaidPricing = {}): PrepaidMember[] {
   const product = (id?: string) => packages.find((item) => item.id === id);
   return members
     .flatMap((member): PrepaidMember[] => {
@@ -269,7 +275,25 @@ export function prepaidByMember(members: Member[], packages: PackageProduct[], t
       const unused = member.privateRemaining + member.frozen;
       if (unused > 0 && !member.privateRefunded) {
         privateSessions = unused;
-        if (privatePack?.sessions) privateValue = (privatePack.price / privatePack.sessions) * unused;
+        const listUnit = privatePack?.sessions ? privatePack.price / privatePack.sessions : 0;
+        // 可用: each private card's sessions at that card's price; any not on a card at the list price.
+        const cards = member.cards.filter((card) => product(card.packageId)?.scope === "private" && product(card.packageId)?.type === "class_pack" && !card.refunded);
+        let available = member.privateRemaining;
+        for (const card of cards) {
+          const left = Math.min(available, Math.max(0, card.remainingSessions ?? 0));
+          privateValue += left * sessionValue(card, product(card.packageId), orders);
+          available -= left;
+        }
+        privateValue += available * listUnit;
+        // 预约冻结: each held booking at its charge, which is what its 签到 will earn.
+        const cardIds = new Set(cards.map((card) => card.id));
+        const held = (reservations ?? []).filter((booking) => booking.memberId === member.id && booking.status === "已确认" && booking.benefit === "扣次 1 次" && booking.cardId && cardIds.has(booking.cardId)).slice(0, member.frozen);
+        const mainCard = cards.find((card) => card.packageId === member.privatePackageId) ?? cards[0];
+        const mainUnit = mainCard ? sessionValue(mainCard, product(mainCard.packageId), orders) : listUnit;
+        privateValue += held.reduce((sum, booking) => {
+          const card = cards.find((item) => item.id === booking.cardId)!;
+          return sum + (booking.chargeValue ?? sessionValue(card, product(card.packageId), orders));
+        }, 0) + (member.frozen - held.length) * mainUnit;
       }
       let passValue = 0;
       let passDaysLeft: number | undefined;
@@ -289,11 +313,14 @@ export function prepaidByMember(members: Member[], packages: PackageProduct[], t
         if (!card.activatedAt) {
           passPending = true;
           passPendingCards += 1;
-          passValue += pass.price;
+          passValue += cardPaid(card, pass, orders);
         } else if (!card.frozen && card.expireAt && card.expireAt >= today) {
           const days = Math.min(pass.validDays, daysBetween(today, card.expireAt) + 1);
           passDaysLeft = (passDaysLeft ?? 0) + days;
-          passValue += (pass.price * days) / pass.validDays;
+          // Today's day is already in 消课确认 (含今日), so the balance holds only the days after today:
+          // it then moves by exactly 现金收入 − 消课确认, today included.
+          const unearned = Math.min(pass.validDays, daysBetween(today, card.expireAt));
+          passValue += (cardPaid(card, pass, orders) * unearned) / pass.validDays;
           // A term runs validDays days ending on expireAt; one starting after today was bought ahead.
           if (addDays(card.expireAt, -(pass.validDays - 1)) > today) passRenewalCards += 1;
         } else continue;
@@ -304,10 +331,10 @@ export function prepaidByMember(members: Member[], packages: PackageProduct[], t
       // 小班课 class packs: classes not yet used (booked ones included) at the pack's price per class.
       let packSessions = 0;
       let packValue = 0;
-      for (const { product: pack, left } of openGroupPacks(member, packages, today)) {
+      for (const { card, product: pack, left } of openGroupPacks(member, packages, today)) {
         if (!pack.sessions) continue;
         packSessions += left;
-        packValue += (pack.price / pack.sessions) * left;
+        packValue += sessionValue(card, pack, orders) * left;
       }
       if (!privateSessions && !passName && !packSessions) return [];
       return [{ id: member.id, name: member.name, privateSessions, privateValue, passName, passDaysLeft, passPending, passCards: passCardCount, passPendingCards, passRenewalCards, passValue, packSessions, packValue, total: privateValue + passValue + packValue }];
@@ -329,8 +356,8 @@ export function passCardsNote(prepaid: Pick<PrepaidBalance, "pendingPasses" | "r
   return parts.length ? `（含${parts.join(" · ")}）` : "";
 }
 
-export function prepaidBalance(members: Member[], packages: PackageProduct[], today: string = localDate()): PrepaidBalance {
-  const rows = prepaidByMember(members, packages, today);
+export function prepaidBalance(members: Member[], packages: PackageProduct[], today: string = localDate(), pricing: PrepaidPricing = {}): PrepaidBalance {
+  const rows = prepaidByMember(members, packages, today, pricing);
   const privateValue = Math.round(rows.reduce((sum, row) => sum + row.privateValue, 0));
   const passValue = Math.round(rows.reduce((sum, row) => sum + row.passValue, 0));
   const packValue = Math.round(rows.reduce((sum, row) => sum + row.packValue, 0));

@@ -1,9 +1,11 @@
 import { addDays } from "./dates";
 import type { ClassSession, ClassTemplate, Member, PackageProduct, Reservation } from "../components/data";
+import { cardPaid, sessionValue, type PricedOrder } from "./memberCards";
 
 /*
- * 消课确认收入 from the live store. A 月卡 / 季卡 is earned by the day: price ÷ valid days for each
- * day it runs. A class pack (私教 or 小班) is earned by the class: pack price ÷ sessions at 签到.
+ * 消课确认收入 from the live store. A 月卡 / 季卡 is earned by the day: what it was bought for ÷ valid
+ * days for each day it runs. A class pack (私教 or 小班) is earned by the class: what it was bought
+ * for ÷ sessions at 签到. "Bought for" is the order's 实付 (lib/memberCards cardPaid).
  * These are exactly the amounts 预收余额 (lib/reportMetrics) loses, so a day's 消课 equals the fall
  * in the balance that day when nothing is bought or refunded.
  */
@@ -14,6 +16,8 @@ export type RecognitionSource = {
   reservations: Reservation[];
   sessions: ClassSession[];
   templates: ClassTemplate[];
+  /** The order ledger, so a card is earned at what was paid for it. */
+  orders?: PricedOrder[];
 };
 
 export type DayRecognition = {
@@ -32,7 +36,7 @@ function passEarns(day: string, activatedAt: string | undefined, expireAt: strin
   return day >= addDays(expireAt, -(validDays - 1));
 }
 
-export function recognitionOn(day: string, { members, packages, reservations, sessions, templates }: RecognitionSource): DayRecognition {
+export function recognitionOn(day: string, { members, packages, reservations, sessions, templates, orders = [] }: RecognitionSource): DayRecognition {
   const product = (id?: string) => packages.find((item) => item.id === id);
   const passes = { cards: 0, amount: 0 };
   for (const member of members) {
@@ -41,7 +45,7 @@ export function recognitionOn(day: string, { members, packages, reservations, se
       if (pass?.type !== "pass" || !pass.validDays || card.refunded || card.frozen) continue;
       if (!passEarns(day, card.activatedAt, card.expireAt, pass.validDays)) continue;
       passes.cards += 1;
-      passes.amount += pass.price / pass.validDays;
+      passes.amount += cardPaid(card, pass, orders) / pass.validDays;
     }
   }
 
@@ -57,7 +61,7 @@ export function recognitionOn(day: string, { members, packages, reservations, se
     const chargedNoShow = booking.status === "未到" && booking.noShowCharged && isPrivate;
     if (booking.status !== "已签到" && !chargedNoShow) continue;
     if (chargedNoShow) privateClasses.noShows += 1;
-    const value = booking.chargeValue ?? unitValue(members.find((item) => item.id === booking.memberId), packages);
+    const value = booking.chargeValue ?? unitValue(members.find((item) => item.id === booking.memberId), packages, booking.cardId, orders);
     const bucket = isPrivate ? privateClasses : groupPacks;
     bucket.sessions += 1;
     bucket.amount += value;
@@ -66,8 +70,10 @@ export function recognitionOn(day: string, { members, packages, reservations, se
   return { passes, privateClasses, groupPacks, total: passes.amount + privateClasses.amount + groupPacks.amount };
 }
 
-/** A session's worth on the member's current private pack, for bookings made before the charge was recorded. */
-function unitValue(member: Member | undefined, packages: PackageProduct[]): number {
+/** A session's worth for bookings made before the charge was recorded: on the booking's card, else the member's private pack. */
+function unitValue(member: Member | undefined, packages: PackageProduct[], cardId: string | undefined, orders: PricedOrder[]): number {
+  const card = member?.cards.find((item) => item.id === cardId);
+  if (card) return sessionValue(card, packages.find((item) => item.id === card.packageId), orders);
   const pack = packages.find((item) => item.id === member?.privatePackageId);
   return pack?.sessions ? pack.price / pack.sessions : 0;
 }

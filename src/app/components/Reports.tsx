@@ -75,7 +75,7 @@ export function Reports() {
   // Sales and refunds from ledgerFrom on come from 订单管理, today's 消课 from members' cards and
   // 签到, and today's classes from 排课 and 预约管理, so edits on those pages show here straight away.
   const model = useMemo(() => {
-    const recognitionSource = { members, packages, reservations, sessions, templates };
+    const recognitionSource = { members, packages, reservations, sessions, templates, orders };
     return createSampleModel({
       templates, sessions, packages, today, orders, ledgerFrom,
       liveFrom: today,
@@ -108,7 +108,9 @@ export function Reports() {
     const lowPrivate = lowPrivateBalanceMembers(members);
     const expiring = expiringPassMembers(members, today);
     const awaiting = awaitingFirstClass(members, packages, reservations, today);
-    const prepaid = prepaidBalance(members, packages, today);
+    // Cards at what was paid for them, held sessions at their booking's charge.
+    const pricing = { orders, reservations };
+    const prepaid = prepaidBalance(members, packages, today, pricing);
     const privatePrice = packages.find((item) => item.scope === "private" && item.type === "class_pack")?.price ?? 0;
     const fromOrders = (f: PeriodFigures) => f.salesSource === "orders";
     const renewKpi = seriesKpi(series, "续卡率", (f) => f.renewRate, { format: (value) => `${value}%`, change: "pt", empty: "本期没有到期或用完的卡包" });
@@ -142,9 +144,9 @@ export function Reports() {
         reservations: reservationsInFilter(reservations, sessions, templates, filter),
       }),
       revenueReport: buildRevenueReport({
-        series, months, prepaid, prepaidMembers: prepaidByMember(members, packages, today),
+        series, months, prepaid, prepaidMembers: prepaidByMember(members, packages, today, pricing),
         orders, reconRecords, type: filter.type, ledgerFrom,
-        todayRecognition: recognitionOn(today, { members, packages, reservations, sessions, templates }),
+        todayRecognition: recognitionOn(today, { members, packages, reservations, sessions, templates, orders }),
       }),
       coachesReport: buildCoachesReport({ series, instructors, sessions: liveSessions, upcoming, filter, today }),
     };

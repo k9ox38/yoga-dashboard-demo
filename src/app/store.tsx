@@ -576,7 +576,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const member = members.find((item) => item.id === reservation.memberId);
       const format = formatOf(sessions.find((item) => item.id === reservation.sessionId));
       if (holdsSeat(reservation.status) && (isFull(reservation.sessionId) || alreadyBooked(reservation.memberId, reservation.sessionId, reservations))) return;
-      const charge = reservation.benefit === "扣次 1 次" && member ? chargeForBooking(member, packages, format) : undefined;
+      const charge = reservation.benefit === "扣次 1 次" && member ? chargeForBooking(member, packages, format, localDate(), orders) : undefined;
       const booking = charge ? { ...reservation, cardId: charge.cardId, chargeValue: charge.value } : reservation;
       setReservations((prev) => [booking, ...prev]);
       if (holdsSeat(booking.status)) changeBooked(booking.sessionId, 1);

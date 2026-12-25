@@ -341,7 +341,9 @@ describe("a 待激活 pass starts at the member's first class", () => {
     const started = start(chenYue, [booking("a", today, "已签到")]);
     const passValue = (list: Member[], day: string) => prepaidByMember(list, packageProducts, day).find((row) => row.id === chenYue.id)?.passValue;
     expect(passValue([chenYue], today)).toBe(680);
-    expect(passValue([started], today)).toBe(680);
+    // Its first day is earned today (消课 含今日), so the balance holds the other 29.
+    expect(passValue([started], today)).toBeCloseTo(680 * 29 / 30);
+    expect(passValue([started], addDays(today, 29)) ?? 0).toBeCloseTo(0);
     const source = (list: Member[]) => ({ members: list, packages: packageProducts, reservations: [], sessions: classSessions, templates: classTemplates });
     expect(recognitionOn(today, source([started])).passes.amount).toBeCloseTo(680 / 30);
     expect(recognitionOn(addDays(today, 29), source([started])).passes.amount).toBeCloseTo(680 / 30);

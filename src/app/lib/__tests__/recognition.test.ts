@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classSessions, classTemplates, members, packageProducts, reservations, type Member, type Reservation } from "../../components/data";
 import { addDays, localDate } from "../dates";
-import { applyBookingStatus, chargeForBooking, grantCard, refundCard } from "../memberCards";
+import { applyBookingStatus, cardPaid, chargeForBooking, grantCard, refundCard, sessionValue } from "../memberCards";
 import { prepaidBalance, prepaidByMember } from "../reportMetrics";
 import { recognitionOn } from "../recognition";
 import { ALL_COACHES, createSampleModel } from "../reportSamples";
@@ -131,5 +131,51 @@ describe("预约即扣: a charged 私教 no-show", () => {
     // Not charged: neither earned nor taken off the balance.
     const free = recognitionOn(today, source(replace(members, applyBookingStatus(linXiao, r11, "已确认", "未到", packageProducts)), withStatus("r11", "未到"))).privateClasses;
     expect([free.sessions, free.noShows, free.amount]).toEqual([before.sessions, 0, before.amount]);
+  });
+});
+
+describe("cards are valued at what was paid for them", () => {
+  const monthly = pkg("p4"); // 月卡 ¥680, 30 days
+  const privatePack = pkg("p6"); // 私教 10 次 ¥3,200
+
+  it("prices a card from its order's 实付, else the list price", () => {
+    const orders = [{ id: "o-paid", actualAmount: 600 }, { id: "o-free", actualAmount: 0 }];
+    expect(cardPaid({ orderId: "o-paid" }, monthly, orders)).toBe(600);
+    expect(cardPaid({ orderId: "o-free" }, monthly, orders)).toBe(680);
+    expect(cardPaid({}, monthly, orders)).toBe(680);
+    expect(sessionValue({ orderId: "o-pack" }, privatePack, [{ id: "o-pack", actualAmount: 2880 }])).toBe(288);
+  });
+
+  it("a discounted 月卡 adds what was paid to 预收余额 and earns it by the day", () => {
+    const orders = [{ id: "o-disc", actualAmount: 600 }];
+    const buyer = member("M000133"); // 赵清
+    const after = replace(members, grantCard(buyer, monthly, { today, actor: "管理员", order: { id: "o-disc", orderNo: "ORD-TEST-0001" } }));
+    const balance = (list: Member[], day: string) => prepaidBalance(list, packageProducts, day, { orders, reservations }).total;
+    const earned = recognitionOn(today, { ...source(after), orders }).passes.amount - recognitionOn(today, { ...source(), orders }).passes.amount;
+    expect(earned).toBeCloseTo(20, 6); // 600 ÷ 30, not 680 ÷ 30
+    // 预收余额 moves by exactly 现金收入 − 消课确认: +600 paid, −20 earned today (rounded per part, so allow ¥1).
+    expect(Math.abs(balance(after, today) - balance(members, today) - (600 - earned))).toBeLessThanOrEqual(1);
+    // Over its 30 days it earns exactly what was paid.
+    const total = Array.from({ length: 31 }, (_, index) => addDays(today, index)).reduce((sum, day) =>
+      sum + recognitionOn(day, { ...source(after), orders }).passes.amount - recognitionOn(day, { ...source(), orders }).passes.amount, 0);
+    expect(total).toBeCloseTo(600, 6);
+    expect(passValue(members, today) - passValue(members, tomorrow)).toBeCloseTo(recognitionOn(today, source()).passes.amount, 6);
+  });
+
+  it("a discounted 私教 pack charges each booking its own price, and 签到 moves exactly that from 预收余额 to 消课", () => {
+    const orders = [{ id: "o-pp", actualAmount: 2880 }];
+    const buyer = { ...member("M000133"), privateRemaining: 0, frozen: 0, cards: member("M000133").cards.filter((card) => pkg(card.packageId)?.scope !== "private") };
+    const owner = grantCard(buyer, privatePack, { today, actor: "管理员", order: { id: "o-pp", orderNo: "ORD-TEST-0002" } });
+    const charge = chargeForBooking(owner, packageProducts, "私教", today, orders)!;
+    expect(charge.value).toBe(288);
+    const booking = { id: "rx", memberId: owner.id, member: owner.name, sessionId: "s11", className: "一对一私教", date: today, time: "15:00", status: "已确认" as const, benefit: "扣次 1 次" as const, bookedAt: `${today} 09:00`, cardId: charge.cardId, chargeValue: charge.value };
+    const held = applyBookingStatus(owner, booking, null, "已确认", packageProducts);
+    const used = applyBookingStatus(held, booking, "已确认", "已签到", packageProducts);
+    const privateOf = (who: Member, bookings: Reservation[]) => prepaidByMember(replace(members, who), packageProducts, today, { orders, reservations: bookings }).find((row) => row.id === who.id)?.privateValue ?? 0;
+    expect(privateOf(owner, reservations)).toBeCloseTo(2880, 6);
+    expect(privateOf(held, [...reservations, booking])).toBeCloseTo(2880, 6); // booking only holds
+    expect(privateOf(used, [...reservations, { ...booking, status: "已签到" }])).toBeCloseTo(2880 - 288, 6);
+    const day = (who: Member, bookings: Reservation[]) => recognitionOn(today, { ...source(replace(members, who), bookings), orders }).privateClasses.amount;
+    expect(day(used, [...reservations, { ...booking, status: "已签到" }]) - day(held, [...reservations, booking])).toBeCloseTo(288, 6);
   });
 });

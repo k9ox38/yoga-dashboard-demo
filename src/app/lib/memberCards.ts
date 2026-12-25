@@ -192,6 +192,23 @@ export function withOrderCards(members: Member[], orders: DemoOrder[], packages:
 /* ─── Bookings ───────────────────────────────────── */
 
 /** A 小班课 class pack (such as 10 节课时包), as opposed to a pass or a private pack. */
+/** Orders a card can be priced from: the ledger 订单管理 shows. */
+export type PricedOrder = Pick<DemoOrder, "id" | "actualAmount">;
+
+/**
+ * What a card was bought for: its order's 实付 when it came from one (so a 积分抵扣 or 其他优惠
+ * lowers it), else the package's list price. 预收余额 and 消课确认 both value a card at this, so
+ * the balance always moves by exactly 现金收入 − 消课确认.
+ */
+export function cardPaid(card: Pick<MemberCard, "orderId">, product: Pick<PackageProduct, "price"> | undefined, orders: PricedOrder[] = []): number {
+  const order = card.orderId ? orders.find((item) => item.id === card.orderId) : undefined;
+  return order && order.actualAmount > 0 ? order.actualAmount : product?.price ?? 0;
+}
+
+/** One session's worth on a class-pack card: what it was bought for ÷ its sessions. */
+export const sessionValue = (card: Pick<MemberCard, "orderId">, product: Pick<PackageProduct, "price" | "sessions"> | undefined, orders: PricedOrder[] = []) =>
+  product?.sessions ? cardPaid(card, product, orders) / product.sessions : 0;
+
 export const isGroupPack = (product?: PackageProduct): product is PackageProduct =>
   product?.type === "class_pack" && product.scope !== "private";
 
@@ -227,6 +244,7 @@ export function chargeForBooking(
   packages: PackageProduct[],
   format: ClassFormat = "私教",
   today: string = localDate(),
+  orders: PricedOrder[] = [],
 ): { cardId: string; value: number } | undefined {
   const productOf = (card: MemberCard) => packages.find((product) => product.id === card.packageId);
   const usable = (card: MemberCard) => !card.refunded && (card.remainingSessions ?? 0) > 0;
@@ -236,7 +254,7 @@ export function chargeForBooking(
       ?? member.cards.find((item) => productOf(item)?.scope === "private" && usable(item));
   if (!card) return undefined;
   const product = productOf(card);
-  return { cardId: card.id, value: product?.sessions ? product.price / product.sessions : 0 };
+  return { cardId: card.id, value: sessionValue(card, product, orders) };
 }
 
 export type BookingEligibility = {
