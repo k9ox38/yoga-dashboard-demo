@@ -17,14 +17,12 @@ async function problems(page: Page): Promise<string[]> {
     if (document.documentElement.scrollWidth > W + 1) out.push(`page scrolls sideways (${document.documentElement.scrollWidth}px)`);
     // On a phone, a table (or a min-width grid) that scrolls sideways hides columns; only those
     // marked data-scroll-x (meant to scroll, like a heat map) may.
-    // Report tables still to become phone cards (the next round); remove each as it does.
-    const pending = ["月份 订单 销售额", "产品 类型 单价", "会员 卡包 最近到访", "会员 卡包 购卡日期", "教练 授课节数"];
     if (W < 768) for (const el of document.querySelectorAll("body *")) {
       const s = getComputedStyle(el); const r = el.getBoundingClientRect();
       if (!r.width || !/(auto|scroll)/.test(s.overflowX) || el.scrollWidth <= el.clientWidth + 1 || parked(el) || el.closest("[data-scroll-x]")) continue;
       if (!el.querySelector('table, [class*="min-w-["]')) continue;
       const head = (el.querySelector("thead, [class*='grid-cols']") as HTMLElement | null)?.innerText.replace(/\s+/g, " ").trim().slice(0, 30) ?? "";
-      if (!pending.some((start) => head.startsWith(start))) out.push(`table scrolls sideways: "${head}"`);
+      out.push(`table scrolls sideways: "${head}"`);
     }
     for (const el of document.querySelectorAll("body *")) {
       const r = el.getBoundingClientRect(); const s = getComputedStyle(el);

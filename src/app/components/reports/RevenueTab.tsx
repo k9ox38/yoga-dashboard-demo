@@ -163,7 +163,8 @@ function MonthlyFinance({ months, ledgerFrom }: { months: FinanceMonth[]; ledger
           </BarChart>
         </ResponsiveContainer>
       </div>
-      <div className="relative mt-2 overflow-x-auto">
+      {/* A table from 768px up; on a phone each month is a card. */}
+      <div className="relative mt-2 hidden overflow-x-auto md:block">
         <table className="w-full min-w-[680px] text-sm">
           <thead className={tableHeadClass}>
             <tr>
@@ -202,6 +203,30 @@ function MonthlyFinance({ months, ledgerFrom }: { months: FinanceMonth[]; ledger
           </tfoot>
         </table>
       </div>
+      <ul aria-label="月度收入明细" className="mt-2 divide-y divide-stone-100 md:hidden">
+        {rows.map((month) => (
+          <li key={month.key} className="px-5 py-3 tabular-nums">
+            <div className="flex items-start justify-between gap-3"><div className="text-stone-900">{month.key}{month.source === "orders" ? <span className="ml-2 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-700">订单</span> : <span className="ml-2 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-600">示例</span>}{month.partial && <span className="ml-1 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-600">截至今天</span>}</div><div className="shrink-0 text-right"><div className="font-medium text-stone-900">{yuan(month.cash)}</div><div className="text-[11px] text-stone-500">现金收入</div></div></div>
+            <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1 text-xs text-stone-600">
+              <div className="flex justify-between gap-2"><dt>订单</dt><dd className="text-stone-800">{month.orders}</dd></div>
+              <div className="flex justify-between gap-2"><dt>销售额</dt><dd className="text-stone-800">{yuan(month.gross)}</dd></div>
+              <div className="flex justify-between gap-2"><dt>退款</dt><dd>{month.refund ? <span className="text-rose-700">−{yuan(month.refund)}</span> : "—"}</dd></div>
+              <div className="flex justify-between gap-2"><dt>消课确认</dt><dd className="text-stone-800">{yuan(month.recognised)}</dd></div>
+              <div className="flex justify-between gap-2"><dt>净增预收</dt><dd className="text-stone-800">{month.netPrepaid >= 0 ? "+" : "−"}{yuan(Math.abs(month.netPrepaid))}</dd></div>
+            </dl>
+          </li>
+        ))}
+        <li className="bg-stone-50 px-5 py-3 font-medium tabular-nums">
+          <div className="flex items-start justify-between gap-3"><div className="text-stone-900">近 6 个月合计</div><div className="shrink-0 text-right"><div className="text-stone-900">{yuan(totals.cash)}</div><div className="text-[11px] font-normal text-stone-500">现金收入</div></div></div>
+          <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1 text-xs text-stone-600">
+              <div className="flex justify-between gap-2"><dt>订单</dt><dd className="text-stone-800">{totals.orders}</dd></div>
+              <div className="flex justify-between gap-2"><dt>销售额</dt><dd className="text-stone-800">{yuan(totals.gross)}</dd></div>
+              <div className="flex justify-between gap-2"><dt>退款</dt><dd>{totals.refund ? <span className="text-rose-700">−{yuan(totals.refund)}</span> : "—"}</dd></div>
+              <div className="flex justify-between gap-2"><dt>消课确认</dt><dd className="text-stone-800">{yuan(totals.recognised)}</dd></div>
+              <div className="flex justify-between gap-2"><dt>净增预收</dt><dd className="text-stone-800">{totals.netPrepaid >= 0 ? "+" : "−"}{yuan(Math.abs(totals.netPrepaid))}</dd></div>
+            </dl>
+        </li>
+      </ul>
     </section>
   );
 }
@@ -257,7 +282,8 @@ function ProductSales({ report, onPackages }: { report: RevenueReport; onPackage
   return (
     <section className={`${cardClass} overflow-hidden`}>
       <CardHeader title="产品销售" subtitle={`本期已支付订单 · 按产品${report.source === "orders" ? " · 取自订单管理" : report.source === "mixed" ? "（订单管理 + 示例）" : "（示例）"}`} badge={report.source === "orders" ? <LiveBadge /> : undefined} action={{ label: "套餐管理", onClick: onPackages }} />
-      <div className="relative overflow-x-auto">
+      {/* A table from 768px up; on a phone each product is a card. */}
+      <div className="relative hidden overflow-x-auto md:block">
         <table className="w-full min-w-[600px] text-sm">
           <thead className={tableHeadClass}>
             <tr>
@@ -292,6 +318,16 @@ function ProductSales({ report, onPackages }: { report: RevenueReport; onPackage
           </tfoot>
         </table>
       </div>
+      <ul aria-label="产品销售" className="divide-y divide-stone-100 md:hidden">
+        {report.sales.length === 0 && <li className="px-5 py-10 text-center text-sm text-stone-500">本期当前筛选下暂无已支付订单</li>}
+        {report.sales.map((row) => (
+          <li key={row.packageId} className="px-5 py-3 tabular-nums">
+            <div className="flex items-start justify-between gap-3"><div className="flex min-w-0 items-center gap-2"><span className="font-medium text-stone-900">{row.name}</span><TypeTag type={row.type === "private" ? "私教" : "小班"} /></div><div className="shrink-0 text-right"><div className="text-stone-900">{yuan(row.amount)}</div><div className="text-[11px] text-stone-500">占 {report.gross ? Math.round((row.amount / report.gross) * 100) : 0}%</div></div></div>
+            <div className="mt-2 flex items-center gap-3"><Meter value={(row.amount / max) * 100} tone={row.type === "private" ? "amber" : "emerald"} /><span className="shrink-0 text-xs text-stone-500">{yuan(row.price)} × {row.orders} 单</span></div>
+          </li>
+        ))}
+        {report.sales.length > 0 && <li className="flex justify-between bg-stone-50 px-5 py-3 font-medium tabular-nums text-stone-700"><span>合计 · {report.orders} 单</span><span>{yuan(report.gross)}</span></li>}
+      </ul>
       <div className="border-t border-stone-100 px-5 py-4">
         <div className="mb-3 text-[11px] uppercase tracking-wider text-stone-500">支付渠道</div>
         <div className="space-y-3">

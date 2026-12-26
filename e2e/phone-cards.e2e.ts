@@ -96,6 +96,34 @@ test.describe("390px: the rest", () => {
   });
 });
 
+const REPORT_LISTS: Array<[tab: string, lists: string[]]> = [
+  ["营收与财务", ["月度收入明细", "产品销售"]], ["会员与留存", ["流失风险会员", "已购卡未上课"]], ["教练绩效", ["教练绩效"]], ["经营总览", ["课程表现"]],
+];
+
+test.describe("390px: reports", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("the report tables are cards: figures in view, 邀约首课 and the coach link work", async ({ app, page }) => {
+    await app.nav("/reports");
+    for (const [tab, lists] of REPORT_LISTS) {
+      await page.getByRole("tab", { name: tab }).click();
+      for (const list of lists) await expect(page.getByRole("list", { name: list }), `${tab} · ${list}`).toBeVisible();
+    }
+    await page.getByRole("tab", { name: "营收与财务" }).click();
+    const months = page.getByRole("list", { name: "月度收入明细" });
+    await expect(months.getByRole("listitem").first()).toContainText(/现金收入.*订单.*销售额.*退款.*消课确认.*净增预收/s);
+    await expect(months.getByRole("listitem").last()).toContainText("近 6 个月合计");
+    await expect(page.getByRole("list", { name: "产品销售" }).getByRole("listitem").last()).toContainText(/合计 · \d+ 单/);
+    await page.getByRole("tab", { name: "会员与留存" }).click();
+    const waiting = page.getByRole("list", { name: "已购卡未上课" }).getByRole("listitem").first();
+    await waiting.getByRole("button", { name: /邀约首课|提醒上课/ }).click();
+    await expect(waiting).toContainText("已提醒");
+    await page.getByRole("tab", { name: "教练绩效" }).click();
+    await page.getByRole("list", { name: "教练绩效" }).getByRole("listitem").filter({ hasText: "吴安雅" }).click();
+    await expect(page).toHaveURL(/#\/instructors\/[^/]+/);
+  });
+});
+
 test.describe("1440px", () => {
   test("every one of those is a table", async ({ app, page }) => {
     for (const [route, list, prep] of LISTS) {
@@ -105,5 +133,10 @@ test.describe("1440px", () => {
     }
     await app.nav("/reports"); await expect(page.getByRole("list", { name: "课程表现" })).toBeHidden();
     await app.openCoach("吴安雅"); await expect(page.getByRole("list", { name: "近期排课" })).toBeHidden();
+    await app.nav("/reports");
+    for (const [tab, lists] of REPORT_LISTS) {
+      await page.getByRole("tab", { name: tab }).click();
+      for (const list of lists) await expect(page.getByRole("list", { name: list }), `${tab} · ${list}`).toBeHidden();
+    }
   });
 });

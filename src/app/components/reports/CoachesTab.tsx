@@ -133,10 +133,14 @@ function CoachTable({ report, onNavigate }: { report: CoachesReport; onNavigate:
     report.idle.length ? `${report.idle.join("、")} 本期无${kind}授课` : "",
     report.disabled.length ? `已停用的 ${report.disabled.join("、")} 本期无授课，未列出` : "",
   ].filter(Boolean);
+  // 小班满班率 and 未来 7 天, the same in the table and in the phone cards.
+  const fillOf = (row: (typeof report.rows)[number]) => <>{row.fill == null ? <span className="text-xs text-stone-500">仅私教</span> : <div className="flex items-center gap-2"><Meter value={row.fill} tone={row.fill < COLD_SLOT_FILL ? "rose" : "emerald"} /><span className="w-9 tabular-nums text-stone-700">{row.fill}%</span></div>}</>;
+  const upcomingOf = (row: (typeof report.rows)[number]) => <>{row.live.upcoming.length ? <>{row.live.upcoming.length} 节{row.live.capacity ? <span className="text-xs text-stone-500"> · 小班已约 {row.live.booked}/{row.live.capacity}</span> : null}</> : <span className="text-xs text-stone-500">暂无排课</span>}</>;
   return (
     <section className={`${cardClass} overflow-hidden`}>
       <CardHeader title="教练绩效" subtitle={`本期授课与出勤${sampleTag(report.classesSource)} · 本周与未来 7 天取自排课`} action={{ label: "教练管理", onClick: () => onNavigate("/instructors") }} />
-      <div className="relative overflow-x-auto">
+      {/* A table from 768px up; on a phone each coach is a card. */}
+      <div className="relative hidden overflow-x-auto md:block">
         <table className="w-full min-w-[960px] text-sm">
           <thead className={tableHeadClass}>
             <tr>
@@ -168,10 +172,10 @@ function CoachTable({ report, onNavigate }: { report: CoachesReport; onNavigate:
                 </td>
                 <td className="px-4 text-right tabular-nums"><div className="text-stone-900">{row.sessions}</div><div className="text-xs text-stone-500">小班 {row.groupSessions} · 私教 {row.privateSessions}</div></td>
                 <td className="px-4 text-right tabular-nums text-stone-700">{row.attended.toLocaleString()}</td>
-                <td className="px-4">{row.fill == null ? <span className="text-xs text-stone-500">仅私教</span> : <div className="flex items-center gap-2"><Meter value={row.fill} tone={row.fill < COLD_SLOT_FILL ? "rose" : "emerald"} /><span className="w-9 tabular-nums text-stone-700">{row.fill}%</span></div>}</td>
+                <td className="px-4">{fillOf(row)}</td>
                 <td className="px-4 text-right tabular-nums text-stone-700">{row.attendanceRate == null ? "—" : `${row.attendanceRate.toFixed(1)}%`}</td>
                 <td className="px-4 text-right tabular-nums text-stone-700">{row.live.weekClasses} 节</td>
-                <td className="px-4 tabular-nums text-stone-700">{row.live.upcoming.length ? <>{row.live.upcoming.length} 节{row.live.capacity ? <span className="text-xs text-stone-500"> · 小班已约 {row.live.booked}/{row.live.capacity}</span> : null}</> : <span className="text-xs text-stone-500">暂无排课</span>}</td>
+                <td className="px-4 tabular-nums text-stone-700">{upcomingOf(row)}</td>
                 <td className="px-3 text-stone-400">{row.id && <ChevronRight className="size-4" aria-hidden />}</td>
               </tr>
             ))}
@@ -186,6 +190,25 @@ function CoachTable({ report, onNavigate }: { report: CoachesReport; onNavigate:
           </tfoot>
         </table>
       </div>
+      <ul aria-label="教练绩效" className="divide-y divide-stone-100 md:hidden">
+        {report.rows.length === 0 && <li className="px-5 py-10 text-center text-sm text-stone-500">本期当前筛选下暂无授课记录</li>}
+        {report.rows.map((row) => (
+          <li key={row.name} onClick={() => open(row)} className={`px-5 py-3 ${row.id ? "cursor-pointer active:bg-stone-50" : ""}`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0"><div className="flex items-center gap-2"><span className="font-medium text-stone-900">{row.name}</span>{row.status === "禁用" && <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-600">已停用</span>}</div><div className="mt-0.5 truncate text-xs text-stone-500">{row.courses.join("、")}</div></div>
+              <div className="shrink-0 text-right tabular-nums"><div className="text-stone-900">{row.sessions} 节</div><div className="whitespace-nowrap text-xs text-stone-500">小班 {row.groupSessions} · 私教 {row.privateSessions}</div></div>
+            </div>
+            <div className="mt-2">{fillOf(row)}</div>
+            <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1 text-xs tabular-nums text-stone-600">
+              <div className="flex justify-between gap-2"><dt>出勤人次</dt><dd className="text-stone-800">{row.attended.toLocaleString()}</dd></div>
+              <div className="flex justify-between gap-2"><dt>出勤率</dt><dd className="text-stone-800">{row.attendanceRate == null ? "—" : `${row.attendanceRate.toFixed(1)}%`}</dd></div>
+              <div className="flex justify-between gap-2"><dt>本周排课</dt><dd className="text-stone-800">{row.live.weekClasses} 节</dd></div>
+              <div className="col-span-2 flex justify-between gap-2"><dt>未来 7 天</dt><dd className="text-stone-800">{upcomingOf(row)}</dd></div>
+            </dl>
+          </li>
+        ))}
+        {report.rows.length > 0 && <li className="flex justify-between bg-stone-50 px-5 py-3 font-medium tabular-nums text-stone-700"><span>合计</span><span>{report.totals.sessions} 节 · 出勤 {report.totals.attended.toLocaleString()} 人次</span></li>}
+      </ul>
       {(insight || notes.length > 0) && (
         <div className="border-t border-stone-100 px-5 pb-4">
           {insight && <Insight>{insight}</Insight>}
