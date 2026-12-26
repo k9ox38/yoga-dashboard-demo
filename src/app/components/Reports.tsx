@@ -51,7 +51,7 @@ export function Reports() {
   const { members, packages, sessions, templates, instructors, reservations, orders, reconRecords, addMemberActivity, recordAudit } = useStore();
   const navigate = useNavigate();
   const [tab, setTab] = useState<TabId>("overview");
-  const [period, setPeriod] = useState<PeriodPreset>("上月");
+  const [period, setPeriod] = useState<PeriodPreset>("本月");
   const [compareMode, setCompareMode] = useState<CompareMode>("上一周期");
   const [courseType, setCourseType] = useState<CourseType>("全部");
   const [coach, setCoach] = useState<string>(ALL_COACHES);
@@ -234,7 +234,7 @@ export function Reports() {
         <div className={`${cardClass} p-3`}>
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex flex-wrap rounded-lg bg-stone-100 p-1" role="group" aria-label="统计周期">{PERIOD_PRESETS.map((item) => <button key={item} onClick={() => setPeriod(item)} aria-pressed={period === item} className={`min-h-11 rounded-md px-3 text-xs font-medium sm:min-h-9 ${period === item ? "bg-white text-stone-900 shadow-sm" : "text-stone-600 hover:text-stone-900"}`}>{item}</button>)}</div>
-            <span className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-stone-200 bg-stone-50 px-4 text-sm tabular-nums text-stone-700"><CalendarDays className="size-4 text-stone-500" />{rangeText(range)}</span>
+            <span className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-stone-200 bg-stone-50 px-4 text-sm tabular-nums text-stone-700"><CalendarDays className="size-4 text-stone-500" />{/* The days counted: a running period stops at today, as the heading says. */}{rangeText(win.current)}</span>
             <FilterSelect label="对比" value={compareMode} options={[...COMPARE_MODES]} onChange={(value) => setCompareMode(value as CompareMode)} />
             <FilterSelect label="课程类型" value={courseType} options={COURSE_TYPES} onChange={(value) => setCourseType(value as CourseType)} highlight={courseType !== "全部"} />
             <FilterSelect label="教练" value={activeCoach} options={coachOptions} onChange={setCoach} highlight={activeCoach !== ALL_COACHES} />

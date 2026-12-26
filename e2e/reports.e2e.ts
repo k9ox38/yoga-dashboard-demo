@@ -11,7 +11,7 @@ async function figures(app: App): Promise<Figures> {
   const { page } = app;
   const tab = async (name: string) => { await page.getByRole("tab", { name }).click(); await page.waitForTimeout(350); return app.mainText(); };
   const f: Figures = {};
-  await app.nav("/reports"); await page.getByRole("button", { name: "本月", exact: true }).click(); await page.waitForTimeout(350);
+  await app.nav("/reports"); await expect(page.getByRole("button", { name: "本月", exact: true })).toHaveAttribute("aria-pressed", "true");
   let t = await tab("经营总览");
   f.cash = money(t.match(/现金收入 实时 (¥[\d,]+)/)?.[1]);
   f.recognised = money(t.match(/消课确认收入 (¥[\d,]+)/)?.[1]);
@@ -89,6 +89,18 @@ test("the reports agree, and move by exactly what each action should", async ({ 
   expect(delta(d, c, "passes")).toBe(1);
   expect(Math.abs(delta(d, c, "prepaid") - (delta(d, c, "cash") - delta(d, c, "recognised")))).toBeLessThanOrEqual(1);
   expect(Math.abs(delta(d, c, "recognisedToday") - 20)).toBeLessThanOrEqual(1); // 600 ÷ 30 days, earned from today
+});
+
+test("数据报表 opens on this month so far, compared with the same days of last month", async ({ app, page }) => {
+  await app.nav("/reports");
+  const periods = page.getByRole("group", { name: "统计周期" });
+  await expect(periods.getByRole("button", { name: "本月", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(periods.getByRole("button", { name: "上月", exact: true })).toHaveAttribute("aria-pressed", "false");
+  const now = new Date(); const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const thisDay = `${two(now.getMonth() + 1)}-${two(now.getDate())}`, sameDay = `${two(prev.getMonth() + 1)}-${two(Math.min(now.getDate(), new Date(prev.getFullYear(), prev.getMonth() + 1, 0).getDate()))}`;
+  await expect(app.main(), "the date box shows the days counted").toContainText(`${now.getFullYear()}-${thisDay.slice(0, 2)}-01 – ${thisDay}`);
+  await expect(app.main()).toContainText(`${now.getFullYear()} 年 ${now.getMonth() + 1} 月（截至 ${thisDay}） · 对比 ${prev.getFullYear()} 年 ${prev.getMonth() + 1} 月同期（${prev.getFullYear()}-${two(prev.getMonth() + 1)}-01 – ${sameDay}）`);
 });
 
 test("指标口径 says cards are valued at what was paid", async ({ app, page }) => {
