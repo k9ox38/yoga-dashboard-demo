@@ -122,7 +122,7 @@ export function InstructorDetail({ instructorId }: { instructorId: string }) {
         <section className="h-full rounded-xl border border-stone-200 bg-white p-6">
           <div className="border-b border-stone-100 pb-4 text-lg font-semibold text-stone-900">近期安排</div>
           <div className="mt-5 grid grid-cols-3 gap-3">
-            <MiniStat label="未来 7 天课程数" value={futureSevenDays.length} />
+            <MiniStat label={"未来 7 天\u200B课程数"} value={futureSevenDays.length} />
             <MiniStat label="小班课数" value={futureSevenDays.filter((session) => formatOf(session) === "团课").length} />
             <MiniStat label="私教课数" value={futureSevenDays.filter((session) => formatOf(session) === "私教").length} />
           </div>
@@ -167,7 +167,7 @@ function Chip({ children }: { children: React.ReactNode }) {
   return <span className="rounded-full bg-teal-50 px-2.5 py-1 text-xs text-teal-700">{children}</span>;
 }
 function MiniStat({ label, value }: { label: string; value: number }) {
-  return <div className="rounded-lg bg-stone-50 px-3 py-4 text-center"><div className="text-xl font-semibold text-stone-900">{value}</div><div className="mt-1 text-[11px] text-stone-500">{label}</div></div>;
+  return <div className="rounded-lg bg-stone-50 px-3 py-4 text-center"><div className="text-xl font-semibold text-stone-900">{value}</div><div className="mt-1 break-keep text-[11px] text-stone-500">{label}</div></div>;
 }
 
 function SessionTable({ sessions, classNameOf, formatOf, bookedOf, onView, empty, history = false }: {

@@ -29,7 +29,7 @@ export function LogoutDialog({ open, onOpenChange }: { open: boolean; onOpenChan
         <AlertDialogHeader className="items-center text-center sm:items-start sm:text-left">
           <span className="mb-1 flex size-10 items-center justify-center rounded-full bg-stone-100 text-stone-600"><LogOut className="size-5" /></span>
           <AlertDialogTitle className="text-base font-semibold text-stone-900">退出登录？</AlertDialogTitle>
-          <AlertDialogDescription className="text-sm leading-6 text-stone-500">退出后需要重新输入用户名和密码才能进入管理后台。</AlertDialogDescription>
+          <AlertDialogDescription className="text-balance text-sm leading-6 text-stone-500">退出后需要重新输入用户名和密码才能进入管理后台。</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter className="gap-2 sm:gap-2">
           <AlertDialogCancel className="h-10 rounded-lg border-stone-200 text-stone-700 hover:bg-stone-50">取消</AlertDialogCancel>

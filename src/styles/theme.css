@@ -132,6 +132,8 @@
 
   body {
     @apply bg-background text-foreground;
+    /* Wrapped text avoids leaving a single character alone on its last line (e.g. "…示 / 例"). */
+    text-wrap: pretty;
   }
 
   /**

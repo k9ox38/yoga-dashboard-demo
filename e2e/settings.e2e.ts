@@ -33,6 +33,7 @@ test("设置 saves each card, checks what is typed, and logs each change", async
   rows = await app.logged(async () => { await app.settingsTab("积分规则"); await app.setRule("积分规则", "购卡积分比例", "12"); });
   expect(rows).toEqual([expect.stringMatching(/CFG-points 更新积分规则：购卡积分比例 10 → 12 分 \/ ¥1/)]);
   // 通知条 interval is the same setting as 通知管理's 切换间隔.
+  await app.settingsTab("首页内容"); await expect(app.settingsCard("通知条配置")).toContainText("与通知管理中的「切换间隔」是同一设置");
   rows = await app.logged(async () => { await app.settingsTab("首页内容"); await app.setRule("通知条配置", "通知条滚动间隔", "6"); });
   expect(rows).toEqual([expect.stringMatching(/CFG-interval 更新首页通知条轮播间隔：4 秒 → 6 秒/)]);
   await app.settingsTab("首页内容"); await app.settingsCard("通知条配置").getByRole("button", { name: /前往通知管理/ }).click();

@@ -90,3 +90,13 @@ test("the reports agree, and move by exactly what each action should", async ({ 
   expect(Math.abs(delta(d, c, "prepaid") - (delta(d, c, "cash") - delta(d, c, "recognised")))).toBeLessThanOrEqual(1);
   expect(Math.abs(delta(d, c, "recognisedToday") - 20)).toBeLessThanOrEqual(1); // 600 ÷ 30 days, earned from today
 });
+
+test("指标口径 says cards are valued at what was paid", async ({ app, page }) => {
+  await app.nav("/reports");
+  for (const tab of ["经营总览", "营收与财务"]) {
+    await page.getByRole("tab", { name: tab }).click();
+    await expect(app.main(), tab).toContainText("按卡的实付金额确认（无订单的卡按售价）");
+    await expect(app.main(), tab).toContainText("× 每节实付价，加上有效月卡/季卡今天之后的天数 × 每天实付价");
+    await expect(app.main(), tab).not.toContainText("售价 ÷");
+  }
+});

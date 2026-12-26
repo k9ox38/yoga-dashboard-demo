@@ -4,7 +4,8 @@ import type { Page } from "@playwright/test";
 /**
  * Every page, tab and window at phone width (390px) and desktop width (1440px): nothing makes the
  * page scroll sideways, no text is squeezed to one character per line, no button or field sits
- * off-screen (outside a table meant to scroll), and no text is cut off without an ellipsis.
+ * off-screen (outside a table meant to scroll), no text is cut off without an ellipsis, and no
+ * wrapped text leaves a single character alone on its last line.
  * Screen-reader-only text and drawers parked off-screen while closed are left out.
  */
 async function problems(page: Page): Promise<string[]> {
@@ -23,6 +24,30 @@ async function problems(page: Page): Promise<string[]> {
       if (el.matches("button, a, input, select, textarea, [role=combobox], [role=tab]") && (r.right > W + 1 || r.left < -1) && r.right > 0 && r.left < W && !scrollsX(el) && !parked(el))
         out.push(`off-screen: "${((el as HTMLElement).innerText || el.getAttribute("aria-label") || el.tagName).trim().slice(0, 30)}"`);
       if (own.length >= 2 && el.scrollWidth > el.clientWidth + 2 && s.overflowX === "hidden" && s.textOverflow !== "ellipsis" && !scrollsX(el)) out.push(`cut off: "${own.slice(0, 24)}"`);
+    }
+    // A wrapped paragraph whose last line is one character (punctuation aside), such as "…会 / 员".
+    // Judged per block, since one line is often several text pieces ("将获得 ", "6,800", " 积分…").
+    const range = document.createRange();
+    const inline = (e: Element) => getComputedStyle(e).display.startsWith("inline");
+    const blockOf = (node: Node) => { let b = node.parentElement; while (b && inline(b)) b = b.parentElement; return b; };
+    const pieces = new Map<Element, Text[]>();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+      if (!node.textContent?.trim()) continue;
+      const block = blockOf(node); if (!block || hidden(block) || !block.getBoundingClientRect().width || scrollsX(block) || parked(block)) continue;
+      pieces.set(block, [...(pieces.get(block) ?? []), node]);
+    }
+    const quiet = /[\s。，、；：！？）」』”》·.,;:!?)]/;
+    for (const [block, nodes] of pieces) {
+      const chars: Array<{ ch: string; top: number }> = [];
+      for (const node of nodes) for (let i = 0; i < (node.textContent ?? "").length; i++) {
+        const ch = node.textContent![i]; if (/\s/.test(ch)) continue;
+        range.setStart(node, i); range.setEnd(node, i + 1); const rect = range.getClientRects()[0]; if (rect) chars.push({ ch, top: Math.round(rect.top) });
+      }
+      const words = chars.filter((c) => !quiet.test(c.ch)); if (words.length < 4) continue;
+      const lastTop = words[words.length - 1].top;
+      if (words[0].top >= lastTop - 2) continue; // one line
+      if (words.filter((c) => Math.abs(c.top - lastTop) <= 2).length === 1) out.push(`lone last character: "${(block as HTMLElement).innerText.replace(/\s+/g, " ").trim().slice(-12)}"`);
     }
     return [...new Set(out)];
   });

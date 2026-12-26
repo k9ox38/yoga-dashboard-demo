@@ -316,7 +316,7 @@ function PointsSection() {
    5. 首页内容
 ───────────────────────────────────── */
 const INTERVAL_FIELD: NumberField<{ seconds: number }>[] = [
-  { key: "seconds", label: "通知条滚动间隔", unit: "秒", min: 1, max: 30, desc: "相邻通知条目切换的时间间隔，与通知管理中的「轮播间隔」是同一设置。" },
+  { key: "seconds", label: "通知条滚动间隔", unit: "秒", min: 1, max: 30, desc: "相邻通知条目切换的时间间隔，与通知管理中的「切换间隔」是同一设置。" },
 ];
 
 function HomepageSection() {

@@ -28,19 +28,22 @@ test("a coach with upcoming classes can't be 停用 or deleted until they are re
 
 test("renaming a coach keeps their classes and report history, and names stay unique", async ({ app, page }) => {
   const coachRow = async (name: string) => { await app.nav("/reports"); await page.getByRole("tab", { name: "教练绩效" }).click(); return (await app.mainText()).match(new RegExp(`${name} [^\\d]*?(\\d+) 小班 (\\d+) · 私教 (\\d+) ([\\d,]+)`))?.slice(1).join("/"); };
+  // Wait for the editor to show the current name before typing, or its first render can reset it.
+  const rename = async (from: string, to: string) => {
+    await app.openCoach(from); await page.getByRole("button", { name: /编辑/ }).first().click();
+    const name = page.getByText("姓名", { exact: true }).first().locator("xpath=..").locator("input").first();
+    await expect(name).toHaveValue(from); await name.fill(to); await expect(name).toHaveValue(to);
+    await page.getByRole("button", { name: /^保存/ }).last().click();
+  };
   const before = await coachRow("吴安雅");
   const rows = await app.logged(async () => {
-    await app.openCoach("吴安雅"); await page.getByRole("button", { name: /编辑/ }).first().click();
-    await page.getByText("姓名", { exact: true }).first().locator("xpath=..").locator("input").first().fill("吴老师");
-    await page.getByRole("button", { name: /^保存/ }).last().click();
+    await rename("吴安雅", "吴老师");
   });
   expect(rows).toEqual([expect.stringMatching(/编辑教练资料「吴老师」，其 \d+ 节排课已改为新姓名/)]);
   expect(await coachRow("吴老师")).toBe(before);
   expect(await coachRow("吴安雅")).toBeUndefined();
   await app.findBooking("林晓"); await expect(app.booking("晨间流动")).toContainText("吴老师");
-  await app.openCoach("陈丽"); await page.getByRole("button", { name: /编辑/ }).first().click();
-  await page.getByText("姓名", { exact: true }).first().locator("xpath=..").locator("input").first().fill("吴老师");
-  await page.getByRole("button", { name: /^保存/ }).last().click();
+  await rename("陈丽", "吴老师");
   await expect(page.locator("body")).toContainText("已有同名教练，请用其他姓名区分");
 });
 

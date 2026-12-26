@@ -17,7 +17,8 @@ function StatCard({ label, value, delta, up = true, icon: Icon, accent, period =
   return (
     <div className="min-w-0 bg-white rounded-xl border border-stone-200 p-4 sm:p-5">
       <div className="flex items-start justify-between gap-2">
-        <span className="min-w-0 text-sm text-stone-500">{label}</span>
+        {/* break-keep: a label wraps only at its spaces (or a zero-width space), never mid-word. */}
+        <span className="min-w-0 break-keep text-sm text-stone-500">{label}</span>
         <div className={`size-8 shrink-0 rounded-lg flex items-center justify-center sm:size-9 ${accent}`}>
           <Icon className="w-4 h-4 text-white" />
         </div>
@@ -89,7 +90,7 @@ export function Dashboard() {
             <span>私教 <span className="text-stone-600">{members.filter(holdsPrivateCard).length}</span></span>
           </div>
         </div>
-        <StatCard label={`近 ${AT_RISK_DAYS} 天到访会员`} value={String(recentlyActive.length)} icon={TrendingUp} accent="bg-lime-500" period={`共 ${members.length} 位 · ${atRisk.length} 人超 ${AT_RISK_DAYS} 天未到访`} />
+        <StatCard label={`近 ${AT_RISK_DAYS} 天\u200B到访会员`} value={String(recentlyActive.length)} icon={TrendingUp} accent="bg-lime-500" period={`共 ${members.length} 位 · ${atRisk.length} 人超 ${AT_RISK_DAYS} 天未到访`} />
         <StatCard label="本月营收" value={`¥${monthRevenue.toLocaleString()}`} icon={DollarSign} accent="bg-amber-500" period="已收款 − 退款 · 本月至今" />
       </div>
 
