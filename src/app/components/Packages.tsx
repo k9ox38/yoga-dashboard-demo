@@ -84,6 +84,8 @@ function ProductsTab() {
     setNotice(`套餐「${product.name}」已上架。`);
   };
 
+  // A package's buttons, the same in the table and in the phone cards.
+  const productActions = (product: PackageProduct): Array<[string, () => void]> => [["查看", () => navigate(`/packages/${product.id}`)], ["编辑", () => navigate(`/packages/${product.id}/edit`)], [product.status === "上架中" ? "下架" : "上架", () => toggle(product)]];
   return <div className="space-y-4">
     {notice && <Notice>{notice}</Notice>}
     <div className={`${cardClass} flex flex-wrap items-end gap-4 p-4 xl:flex-nowrap`}>
@@ -94,7 +96,8 @@ function ProductsTab() {
     </div>
     <section className={`${cardClass} overflow-hidden`}>
       <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4"><h2 className="font-semibold text-stone-900">套餐列表</h2></div>
-      <div className="overflow-x-auto">
+      {/* A table from 768px up; on a phone each package is a card with its price, status and buttons. */}
+      <div className="hidden overflow-x-auto md:block">
         <table className="w-full min-w-[900px] text-left text-sm">
           <thead className="bg-stone-50 text-stone-600"><tr>{["套餐名称", "类型", "套餐权益", "售价", "状态", "操作"].map((item) => <th key={item} className="px-5 py-3 font-medium">{item}</th>)}</tr></thead>
           <tbody>{filtered.map((product) => {
@@ -105,12 +108,24 @@ function ProductsTab() {
               <td className="px-5"><div className="text-stone-800">{benefit}</div><div className="mt-0.5 text-xs text-stone-400">{validity}</div></td>
               <td className="px-5 font-semibold text-stone-900">{product.price.toLocaleString()}元</td>
               <td className="px-5"><Badge className={product.status === "上架中" ? "bg-emerald-50 text-emerald-700" : "bg-stone-100 text-stone-500"}>{product.status}</Badge></td>
-              <td className="px-5"><TextActions actions={[["查看", () => navigate(`/packages/${product.id}`)], ["编辑", () => navigate(`/packages/${product.id}/edit`)], [product.status === "上架中" ? "下架" : "上架", () => toggle(product)]]} /></td>
+              <td className="px-5"><TextActions actions={productActions(product)} /></td>
             </tr>;
           })}</tbody>
         </table>
-        {!filtered.length && <div className="py-16 text-center text-sm text-stone-500">没有符合条件的套餐</div>}
       </div>
+      <ul aria-label="套餐列表" className="divide-y divide-stone-100 md:hidden">{filtered.map((product) => {
+        const [benefit, validity] = benefitLines(product);
+        return <li key={product.id} className="px-4 py-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0"><div className="font-semibold text-stone-900">{product.name}</div><div className="mt-0.5 font-mono text-xs text-stone-400">{product.code}</div></div>
+            <div className="shrink-0 text-right font-semibold text-stone-900">{product.price.toLocaleString()}元</div>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2"><Badge className={product.type === "class_pack" ? "bg-emerald-50 text-emerald-700" : "bg-blue-50 text-blue-700"}>{typeLabel[product.type]}</Badge><Badge className={product.status === "上架中" ? "bg-emerald-50 text-emerald-700" : "bg-stone-100 text-stone-500"}>{product.status}</Badge></div>
+          <div className="mt-2 text-sm text-stone-800">{benefit}</div><div className="mt-0.5 text-xs text-stone-400">{validity}</div>
+          <div className="mt-3 flex flex-wrap gap-2">{productActions(product).map(([label, onClick], index) => <button key={label} onClick={onClick} className={`h-8 rounded-md px-3 text-xs ${index === 0 ? "bg-emerald-600 text-white" : "border border-stone-200 text-stone-700"}`}>{label}</button>)}</div>
+        </li>;
+      })}</ul>
+      {!filtered.length && <div className="py-16 text-center text-sm text-stone-500">没有符合条件的套餐</div>}
       <div className="border-t border-stone-100 px-5 py-3 text-xs text-stone-500">共 {filtered.length} 个套餐。</div>
     </section>
     {confirming && <ConfirmModal title="确认下架套餐" onClose={() => setConfirming(null)} onConfirm={() => { togglePackageStatus(confirming.id); setNotice(`套餐「${confirming.name}」已下架。`); setConfirming(null); }}>下架后会员将无法购买此套餐，已购卡包不受影响。</ConfirmModal>}

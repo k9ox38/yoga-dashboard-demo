@@ -190,6 +190,13 @@ export function Orders() {
     setModal({ kind: "none" });
   };
 
+  // An order's amount and its buttons, the same in the table and in the phone cards.
+  const amountOf = (o: Order) => { const received = !["待支付", "支付失败", "已关闭"].includes(o.status); return received ? o.status === "已退款" ? <><div className="whitespace-nowrap text-sm font-medium text-[#6B7280] line-through">¥{o.actualAmount.toLocaleString()}</div><div className="mt-0.5 whitespace-nowrap text-right text-xs text-[#6B7280]">已退 ¥{(o.refundAmount ?? o.actualAmount).toLocaleString()}</div></> : <><div className="whitespace-nowrap text-sm font-semibold text-stone-900">¥{o.actualAmount.toLocaleString()}</div>{o.pointsDeduction > 0 && <div className="mt-0.5 whitespace-nowrap text-right text-xs text-[#6B7280]">积分 -¥{o.pointsDeduction.toLocaleString()}</div>}</> : <span className="text-sm text-[#6B7280]">—</span>; };
+  const orderActions = (o: Order) => <>
+    {o.status === "待支付" && <button onClick={(event) => { event.stopPropagation(); setModal({ kind: "confirm_pay", order: o }); }} className="h-7 rounded bg-emerald-600 px-2 text-xs text-white hover:bg-emerald-700">确认支付</button>}
+    {o.status === "退款中" && <button onClick={(event) => { event.stopPropagation(); setModal({ kind: "confirm_refund", order: o }); }} className="h-7 rounded bg-rose-600 px-2 text-xs text-white hover:bg-rose-700">确认退款</button>}
+    {o.status === "支付失败" && <button onClick={(event) => { event.stopPropagation(); setModal({ kind: "close_order", order: o }); }} className="h-7 px-1 text-xs text-stone-600 hover:text-stone-900">关闭</button>}
+  </>;
   return (
     <div className="space-y-4 sm:space-y-5 p-4 sm:p-6 lg:p-8">
       {/* Stats */}
@@ -234,33 +241,45 @@ export function Orders() {
 
       {/* Table */}
       <div className="bg-white rounded-xl border border-stone-200 overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* A table from 768px up; on a phone each order is a card with its amount, status and buttons. */}
+        <div className="hidden overflow-x-auto md:block">
           {/* Columns size to their content and share any spare width; the table only scrolls when the content itself is wider than the panel. */}
           <table className="w-full min-w-max text-left">
             <thead><tr className="whitespace-nowrap bg-stone-50 border-b border-stone-100 text-xs text-[#6B7280]">
               <th className="px-4 py-2.5 font-normal">订单号</th><th className="px-4 py-2.5 font-normal">用户</th><th className="px-4 py-2.5 font-normal">套餐</th><th className="px-4 py-2.5 font-normal">渠道</th><th className="px-4 py-2.5 text-right font-normal">实付金额</th><th className="py-2.5 pl-6 pr-4 font-normal">状态</th><th className="px-4 py-2.5 font-normal">对账</th><th className="px-4 py-2.5 font-normal">创建时间</th><th className="sticky right-0 z-10 w-[110px] bg-stone-50 px-4 py-2.5 font-normal">操作</th>
             </tr></thead>
             <tbody>{filtered.map((o) => {
-              const received = !["待支付", "支付失败", "已关闭"].includes(o.status);
               return <tr key={o.id} onClick={() => setSelectedId(o.id)} className="group h-[62px] cursor-pointer border-b border-stone-100 last:border-0 transition-colors hover:bg-[#f4fbf7]">
                 <td className="px-4 py-3"><span className="whitespace-nowrap font-mono text-xs text-[#6B7280]">{o.orderNo}</span></td>
                 <td className="px-4 py-3"><div className="whitespace-nowrap text-sm text-stone-900">{o.userName}</div><div className="whitespace-nowrap text-xs text-[#6B7280]">{o.userPhone}</div></td>
                 <td className="px-4 py-3"><div title={o.packageName} className="max-w-[200px] truncate text-sm text-stone-700">{o.packageName}</div><div className="whitespace-nowrap font-mono text-xs text-[#6B7280]">{o.packageCode}</div></td>
                 <td className="whitespace-nowrap px-4 py-3 text-xs text-stone-700">{o.payChannel}</td>
-                <td className="px-4 py-3 text-right tabular-nums">{received ? o.status === "已退款" ? <><div className="whitespace-nowrap text-sm font-medium text-[#6B7280] line-through">¥{o.actualAmount.toLocaleString()}</div><div className="mt-0.5 whitespace-nowrap text-right text-xs text-[#6B7280]">已退 ¥{(o.refundAmount ?? o.actualAmount).toLocaleString()}</div></> : <><div className="whitespace-nowrap text-sm font-semibold text-stone-900">¥{o.actualAmount.toLocaleString()}</div>{o.pointsDeduction > 0 && <div className="mt-0.5 whitespace-nowrap text-right text-xs text-[#6B7280]">积分 -¥{o.pointsDeduction.toLocaleString()}</div>}</> : <span className="text-sm text-[#6B7280]">—</span>}</td>
+                <td className="px-4 py-3 text-right tabular-nums">{amountOf(o)}</td>
                 <td className="py-3 pl-6 pr-4"><span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${statusBadge[o.status]}`}>{o.status}</span></td>
                 <td className="px-4 py-3">{reconOf.get(o.id) === "无需对账" ? <span className="text-xs text-stone-300">—</span> : <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${RECON_BADGE[reconOf.get(o.id)!]}`}>{reconOf.get(o.id)}</span>}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-xs text-[#6B7280]">{o.createdAt.slice(0, 16)}</td>
                 <td className="sticky right-0 w-[110px] bg-white px-3 py-3 transition-colors group-hover:bg-[#f4fbf7]"><div className="flex items-center justify-end gap-2 whitespace-nowrap">
-                  {o.status === "待支付" && <button onClick={(event) => { event.stopPropagation(); setModal({ kind: "confirm_pay", order: o }); }} className="h-7 rounded bg-emerald-600 px-2 text-xs text-white hover:bg-emerald-700">确认支付</button>}
-                  {o.status === "退款中" && <button onClick={(event) => { event.stopPropagation(); setModal({ kind: "confirm_refund", order: o }); }} className="h-7 rounded bg-rose-600 px-2 text-xs text-white hover:bg-rose-700">确认退款</button>}
-                  {o.status === "支付失败" && <button onClick={(event) => { event.stopPropagation(); setModal({ kind: "close_order", order: o }); }} className="h-7 px-1 text-xs text-stone-600 hover:text-stone-900">关闭</button>}
+                  {orderActions(o)}
                   <ChevronRight className="size-4 shrink-0 text-stone-400" />
                 </div></td>
               </tr>;
             })}</tbody>
           </table>
         </div>
+        <ul aria-label="订单列表" className="divide-y divide-stone-100 md:hidden">{filtered.map((o) => (
+          <li key={o.id} onClick={() => setSelectedId(o.id)} className="cursor-pointer px-4 py-3 active:bg-[#f4fbf7]">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0"><div className="text-sm text-stone-900">{o.userName} <span className="text-xs text-[#6B7280]">{o.userPhone}</span></div><div className="mt-0.5 truncate text-sm text-stone-700">{o.packageName}</div></div>
+              {/* Unlike the 实付 column, a card shows what an unpaid order is for: the amount due. */}
+              <div className="shrink-0 text-right tabular-nums">{["待支付", "支付失败", "已关闭"].includes(o.status)
+                ? <><div className="whitespace-nowrap text-sm text-[#6B7280]">¥{o.actualAmount.toLocaleString()}</div><div className="mt-0.5 text-xs text-[#6B7280]">{o.status === "待支付" ? "待付" : "未收款"}</div></>
+                : amountOf(o)}</div>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs"><span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 ${statusBadge[o.status]}`}>{o.status}</span>{reconOf.get(o.id) !== "无需对账" && <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 ${RECON_BADGE[reconOf.get(o.id)!]}`}>{reconOf.get(o.id)}</span>}<span className="text-[#6B7280]">{o.payChannel}</span></div>
+            <div className="mt-1 font-mono text-[11px] text-[#6B7280]">{o.orderNo} · {o.createdAt.slice(0, 16)}</div>
+            <div className="mt-2 flex items-center gap-2">{orderActions(o)}<button onClick={(event) => { event.stopPropagation(); setSelectedId(o.id); }} className="ml-auto flex h-7 items-center gap-0.5 rounded border border-stone-200 px-2 text-xs text-stone-600">详情<ChevronRight className="size-3.5" /></button></div>
+          </li>
+        ))}</ul>
         {filtered.length === 0 && <div className="py-16 text-center text-sm text-[#6B7280]">{fRecon ? `暂无${fRecon}的订单` : "暂无匹配订单"}</div>}
       </div>
 

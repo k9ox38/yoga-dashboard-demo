@@ -174,6 +174,36 @@ export function Notifications() {
     setTimeout(() => setJustSaved(false), 2000);
   };
 
+  // A notice's display range and buttons, the same in the table and in the phone cards.
+  const displayOf = (n: Notif) => <>
+              <span title={`发布于 ${n.publishedAt?.slice(0, 10) ?? "—"} · 更新于 ${n.updatedAt.slice(0, 10)}`}>{n.displayStart && n.displayEnd ? `${n.displayStart} – ${n.displayEnd}` : "—"}</span>
+              {n.status === "已发布" && (() => { const state = displayState(n, todayKey); return <span className={`ml-2 rounded px-1.5 py-0.5 text-[11px] ${displayStateBadge[state]}`}>{state}</span>; })()}
+  </>;
+  const noticeActions = (n: Notif) => <>
+              <button
+                onClick={() => setModal({ kind: "edit", notif: n })}
+                className="h-7 px-2 rounded border border-stone-200 hover:bg-stone-100 text-xs text-stone-600 flex items-center gap-1"
+              >
+                {n.status === "已归档" ? <Eye className="w-3 h-3" /> : <Edit3 className="w-3 h-3" />}
+                {n.status === "已归档" ? "查看" : "编辑"}
+              </button>
+              {n.status === "草稿" && (
+                <button
+                  onClick={() => setModal({ kind: "confirm_publish", notif: n })}
+                  className="h-7 px-2 rounded border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs flex items-center gap-1"
+                >
+                  <Send className="w-3 h-3" /> 发布
+                </button>
+              )}
+              {n.status === "已发布" && (
+                <button
+                  onClick={() => setModal({ kind: "confirm_archive", notif: n })}
+                  className="h-7 px-2 rounded border border-stone-200 hover:bg-stone-100 text-xs text-stone-500 flex items-center gap-1"
+                >
+                  <Archive className="w-3 h-3" /> 归档
+                </button>
+              )}
+  </>;
   return (
     <div className="space-y-4 p-4 sm:p-6 lg:p-8">
 
@@ -219,7 +249,8 @@ export function Notifications() {
       </div>
 
       {/* Table: scrolls sideways on narrow screens, with 操作 pinned on the right */}
-      <div className="bg-white rounded-xl border border-stone-200 overflow-hidden"><div className="overflow-x-auto"><div className="min-w-[780px]">
+      {/* A table from 768px up; on a phone each notice is a card with its status and buttons. */}
+      <div className="bg-white rounded-xl border border-stone-200 overflow-hidden"><div className="hidden overflow-x-auto md:block"><div className="min-w-[780px]">
         {/* Header */}
         <div className="grid grid-cols-[minmax(0,1fr)_100px_80px_230px_180px] px-4 py-2.5 bg-stone-50 border-b border-stone-100 text-xs text-stone-500">
           <div>标题</div><div>状态</div><div>优先级</div><div>展示时间范围</div><div className="sticky right-0 bg-stone-50 text-right">操作</div>
@@ -239,40 +270,29 @@ export function Notifications() {
             <span><Badge cls={statusBadge[n.status]}>{n.status}</Badge></span>
             <span><Badge cls={priorityBadge[n.priority]}>{n.priority}</Badge></span>
             <div className="group/time relative w-fit text-xs text-[#6B7280]">
-              <span title={`发布于 ${n.publishedAt?.slice(0, 10) ?? "—"} · 更新于 ${n.updatedAt.slice(0, 10)}`}>{n.displayStart && n.displayEnd ? `${n.displayStart} – ${n.displayEnd}` : "—"}</span>
-              {n.status === "已发布" && (() => { const state = displayState(n, todayKey); return <span className={`ml-2 rounded px-1.5 py-0.5 text-[11px] ${displayStateBadge[state]}`}>{state}</span>; })()}
+              {displayOf(n)}
               <div role="tooltip" className="pointer-events-none absolute bottom-full left-1/2 z-30 mb-2 hidden -translate-x-1/2 whitespace-nowrap rounded-md bg-stone-900 px-3 py-2 text-xs text-white shadow-lg group-hover/time:block">
                 发布于 {n.publishedAt?.slice(0, 10) ?? "—"} · 更新于 {n.updatedAt.slice(0, 10)}
               </div>
             </div>
             <div className="sticky right-0 flex items-center gap-1.5 justify-end bg-white transition-colors group-hover/row:bg-stone-50">
-              <button
-                onClick={() => setModal({ kind: "edit", notif: n })}
-                className="h-7 px-2 rounded border border-stone-200 hover:bg-stone-100 text-xs text-stone-600 flex items-center gap-1"
-              >
-                {n.status === "已归档" ? <Eye className="w-3 h-3" /> : <Edit3 className="w-3 h-3" />}
-                {n.status === "已归档" ? "查看" : "编辑"}
-              </button>
-              {n.status === "草稿" && (
-                <button
-                  onClick={() => setModal({ kind: "confirm_publish", notif: n })}
-                  className="h-7 px-2 rounded border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs flex items-center gap-1"
-                >
-                  <Send className="w-3 h-3" /> 发布
-                </button>
-              )}
-              {n.status === "已发布" && (
-                <button
-                  onClick={() => setModal({ kind: "confirm_archive", notif: n })}
-                  className="h-7 px-2 rounded border border-stone-200 hover:bg-stone-100 text-xs text-stone-500 flex items-center gap-1"
-                >
-                  <Archive className="w-3 h-3" /> 归档
-                </button>
-              )}
+              {noticeActions(n)}
             </div>
           </div>
         ))}
-      </div></div></div>
+      </div></div>
+        <ul aria-label="通知列表" className="divide-y divide-stone-100 md:hidden">
+          {filtered.length === 0 && <li className="py-16 text-center text-sm text-stone-400">暂无匹配通知</li>}
+          {filtered.map((n) => (
+            <li key={n.id} className="px-4 py-3">
+              <div className="flex items-start justify-between gap-3"><div className="min-w-0 text-sm text-stone-900">{n.title}</div><div className="flex shrink-0 gap-1"><Badge cls={statusBadge[n.status]}>{n.status}</Badge><Badge cls={priorityBadge[n.priority]}>{n.priority}</Badge></div></div>
+              <div className="mt-1 line-clamp-2 text-xs text-[#6B7280]">{n.content}</div>
+              <div className="mt-1.5 text-xs text-[#6B7280]">{displayOf(n)}</div>
+              <div className="mt-2 flex flex-wrap gap-1.5">{noticeActions(n)}</div>
+            </li>
+          ))}
+        </ul>
+      </div>
 
       {/* Modals */}
       {modal.kind === "edit" && (

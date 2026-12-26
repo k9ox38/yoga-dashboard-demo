@@ -15,6 +15,17 @@ async function problems(page: Page): Promise<string[]> {
     const parked = (el: Element) => { for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) { const r = a.getBoundingClientRect(); if (r.width > 0 && (r.right <= 1 || r.left >= W - 1)) return true; } return false; };
     const hidden = (el: Element) => el.closest("svg, .sr-only, [aria-hidden=true], [inert]") !== null;
     if (document.documentElement.scrollWidth > W + 1) out.push(`page scrolls sideways (${document.documentElement.scrollWidth}px)`);
+    // On a phone, a table (or a min-width grid) that scrolls sideways hides columns; only those
+    // marked data-scroll-x (meant to scroll, like a heat map) may.
+    // Report tables still to become phone cards (the next round); remove each as it does.
+    const pending = ["月份 订单 销售额", "产品 类型 单价", "会员 卡包 最近到访", "会员 卡包 购卡日期", "教练 授课节数"];
+    if (W < 768) for (const el of document.querySelectorAll("body *")) {
+      const s = getComputedStyle(el); const r = el.getBoundingClientRect();
+      if (!r.width || !/(auto|scroll)/.test(s.overflowX) || el.scrollWidth <= el.clientWidth + 1 || parked(el) || el.closest("[data-scroll-x]")) continue;
+      if (!el.querySelector('table, [class*="min-w-["]')) continue;
+      const head = (el.querySelector("thead, [class*='grid-cols']") as HTMLElement | null)?.innerText.replace(/\s+/g, " ").trim().slice(0, 30) ?? "";
+      if (!pending.some((start) => head.startsWith(start))) out.push(`table scrolls sideways: "${head}"`);
+    }
     for (const el of document.querySelectorAll("body *")) {
       const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
       if (!r.width || !r.height || s.visibility === "hidden" || Number(s.opacity) < 0.05 || hidden(el)) continue;
@@ -89,7 +100,7 @@ const AREAS: Record<string, Screen[]> = {
     ["套餐 用户卡包", async (app) => { await app.nav("/packages"); await app.page.getByRole("tab", { name: "用户卡包" }).or(app.page.getByRole("button", { name: "用户卡包" })).first().click(); }],
     ["套餐 新增套餐", (app) => app.nav("/packages/new")],
     ["订单管理", (app) => app.nav("/orders")],
-    ["订单 订单详情", async (app) => { await app.nav("/orders"); await app.page.getByRole("row", { name: /已支付/ }).first().click(); }],
+    ["订单 订单详情", async (app) => { await app.nav("/orders"); await (app.phone ? app.page.getByRole("list", { name: "订单列表" }).getByRole("listitem").filter({ hasText: "已支付" }) : app.page.getByRole("row", { name: /已支付/ })).first().click(); }],
     ["订单 线下录入", async (app) => { await app.nav("/orders"); await app.page.getByRole("button", { name: /线下录入/ }).click(); }],
   ],
   "对账 · 报表 · 通知 · 审计": [

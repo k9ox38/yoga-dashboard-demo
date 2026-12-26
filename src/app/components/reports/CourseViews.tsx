@@ -21,7 +21,7 @@ export function Heatmap({ slots, source, emptyText = "当前筛选下没有小�
   return (
     <Card title="小班课时段热力图" subtitle={`本期平均满班率 · 按上课时段${sampleTag(source)}`}>
       {slots.length === 0 ? <div className="py-10 text-center text-sm text-stone-500">{emptyText}</div> : (
-        <div className="relative overflow-x-auto">
+        <div data-scroll-x="a heat map of the week" className="relative overflow-x-auto">
           <div className="min-w-[480px]">
             <div className="grid grid-cols-[64px_repeat(7,minmax(0,1fr))] gap-1.5 text-center text-[11px] text-stone-500">
               <span />

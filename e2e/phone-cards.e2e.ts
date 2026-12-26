@@ -4,6 +4,7 @@ import { test, expect } from "./app";
 const LISTS: Array<[route: string, list: string, prep?: string]> = [
   ["/reservations", "预约列表"], ["/members", "会员列表"], ["/packages", "用户卡包列表", "用户卡包"],
   ["/reconciliation", "对账流水"], ["/audit-log", "审计日志"],
+  ["/packages", "套餐列表"], ["/orders", "订单列表"], ["/notifications", "通知列表"], ["/settings", "高级配置", "高级配置"],
 ];
 
 test.describe("390px", () => {
@@ -50,6 +51,51 @@ test.describe("390px", () => {
   });
 });
 
+test.describe("390px: the rest", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("orders, notices, packages, 高级配置 and the coach page are cards whose buttons work", async ({ app, page }) => {
+    // 订单: 确认支付 from the card, and 详情 opens the order.
+    await app.nav("/orders");
+    const orders = page.getByRole("list", { name: "订单列表" });
+    const unpaid = orders.getByRole("listitem").filter({ hasText: "待支付" }).first();
+    await expect(unpaid).toContainText(/¥[\d,]+\s*待付/);
+    const who = (await unpaid.innerText()).split(/\s/)[0];
+    await unpaid.getByRole("button", { name: "确认支付" }).click(); await page.getByRole("button", { name: /确认已支付|确认支付/ }).last().click();
+    await expect(orders.getByRole("listitem").filter({ hasText: who }).first()).toContainText("已支付");
+    await orders.getByRole("listitem").first().getByRole("button", { name: /详情/ }).click();
+    await expect(page.getByRole("dialog").last()).toContainText("订单详情");
+    await page.keyboard.press("Escape");
+    // 通知: a draft is published from its card.
+    await app.nav("/notifications");
+    const notices = page.getByRole("list", { name: "通知列表" });
+    const draft = notices.getByRole("listitem").filter({ hasText: "草稿" }).first();
+    const title = (await draft.innerText()).split("\n")[0];
+    await draft.getByRole("button", { name: /发布/ }).click(); await page.getByRole("button", { name: /确认发布/ }).click();
+    await expect(notices.getByRole("listitem").filter({ hasText: title }).first()).toContainText("已发布");
+    // 套餐: 编辑 opens the package editor.
+    await app.nav("/packages");
+    await page.getByRole("list", { name: "套餐列表" }).getByRole("listitem").first().getByRole("button", { name: "编辑" }).click();
+    await expect(page).toHaveURL(/#\/packages\/[^/]+\/edit/);
+    // 高级配置: 修改 and 删除 are in view on each card.
+    await app.settingsTab("高级配置");
+    const configs = page.getByRole("list", { name: "高级配置" });
+    await configs.getByRole("button", { name: "修改 session.reminder_lead_minutes" }).click();
+    await configs.getByLabel("session.reminder_lead_minutes 的值").fill("45"); await configs.getByRole("button", { name: "保存" }).click();
+    await expect(configs.getByRole("listitem").filter({ hasText: "session.reminder_lead_minutes" })).toContainText("45");
+    await configs.getByRole("button", { name: "删除 member.deactivate_after_days" }).click(); await configs.getByRole("button", { name: "删除", exact: true }).click();
+    await expect(configs).not.toContainText("member.deactivate_after_days");
+    // 教练详情: the class lists are cards; 查看名单 opens the class.
+    await app.openCoach("吴安雅");
+    await expect(page.getByRole("list", { name: "近期排课" })).toBeVisible();
+    await page.getByRole("button", { name: "历史课程" }).click();
+    const past = page.getByRole("list", { name: "历史课程" });
+    await expect(past).toContainText("已结束");
+    await past.getByRole("button", { name: "查看名单" }).first().click();
+    await expect(page.getByText("编辑排课")).toBeVisible();
+  });
+});
+
 test.describe("1440px", () => {
   test("every one of those is a table", async ({ app, page }) => {
     for (const [route, list, prep] of LISTS) {
@@ -58,5 +104,6 @@ test.describe("1440px", () => {
       await expect(page.getByRole("list", { name: list }), list).toBeHidden();
     }
     await app.nav("/reports"); await expect(page.getByRole("list", { name: "课程表现" })).toBeHidden();
+    await app.openCoach("吴安雅"); await expect(page.getByRole("list", { name: "近期排课" })).toBeHidden();
   });
 });

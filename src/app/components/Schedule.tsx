@@ -144,7 +144,7 @@ function TimelineWeekView({ days, sessions, templates, progress, onOpenBookings,
   return (
     // One scroll box for both axes: the day header sticks to the top and the time column to the
     // left, so neither scrolls away when the week is wider than the screen.
-    <div ref={scrollRef} className="bg-white rounded-xl border border-stone-200 overflow-auto overscroll-x-contain" style={{ maxHeight: 630 }}>
+    <div ref={scrollRef} data-scroll-x="a week of days" className="bg-white rounded-xl border border-stone-200 overflow-auto overscroll-x-contain" style={{ maxHeight: 630 }}>
       {/* ── Day headers ── */}
       <div className="sticky top-0 z-30 flex min-w-[720px] border-b border-stone-100 bg-white">
         {/* gutter spacer */}

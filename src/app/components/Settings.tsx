@@ -7,6 +7,7 @@ import {
   type BrandInfo, type ConfigEntry, type PackageRules, type Photo,
 } from "../lib/settings";
 import { SelectMenu } from "./SelectMenu";
+import { useIsMobile } from "./ui/use-mobile";
 
 type Tab = "brand" | "booking" | "package" | "points" | "homepage" | "advanced";
 
@@ -352,6 +353,8 @@ function HomepageSection() {
 function AdvancedSection() {
   const { settings, saveConfig, deleteConfig } = useStore();
   const configs = settings.configs;
+  // A phone gets cards with the buttons always in view; one or the other is rendered, so each input exists once.
+  const phone = useIsMobile();
   const [editing, setEditing] = useState<ConfigEntry | null>(null);
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -389,6 +392,42 @@ function AdvancedSection() {
         </button>
       </div>
 
+      {phone ? (
+        <ul aria-label="高级配置" className="divide-y divide-stone-100">
+          {adding && <li className="space-y-2 bg-emerald-50 px-5 py-3">
+            <input autoFocus aria-label="配置项 Key" value={draft.key} onChange={typed("key")} onKeyDown={keyDown} placeholder="feature.new_key" className="h-9 w-full rounded border border-stone-300 px-2 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30" />
+            <input aria-label="值" value={draft.value} onChange={typed("value")} onKeyDown={keyDown} placeholder="值" className="h-9 w-full rounded border border-stone-300 px-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30" />
+            {error && <div role="alert" className="text-xs text-rose-600">{error}</div>}
+            {rowBtns}
+          </li>}
+          {configs.map((c) => editing?.key === c.key ? (
+            <li key={c.key} className="space-y-2 bg-amber-50 px-5 py-3">
+              <div className="break-all font-mono text-xs text-stone-500">{c.key}</div>
+              <input autoFocus aria-label={`${c.key} 的值`} value={draft.value} onChange={typed("value")} onKeyDown={keyDown} className="h-9 w-full rounded border border-stone-300 px-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30" />
+              {error && <div role="alert" className="text-xs text-rose-600">{error}</div>}
+              {rowBtns}
+            </li>
+          ) : deleting === c.key ? (
+            <li key={c.key} className="space-y-2 bg-rose-50 px-5 py-3">
+              <div className="text-xs text-rose-700">删除 <span className="break-all font-mono">{c.key}</span>？当前值 {c.value}</div>
+              <div className="flex gap-1">
+                <button onClick={() => { deleteConfig(c.key); setDeleting(null); }} className="h-8 px-3 rounded bg-rose-600 text-white text-xs hover:bg-rose-700">删除</button>
+                <button onClick={() => setDeleting(null)} className="h-8 px-3 rounded border border-stone-200 bg-white text-xs hover:bg-stone-100">取消</button>
+              </div>
+            </li>
+          ) : (
+            <li key={c.key} className="px-5 py-3">
+              <div className="break-all font-mono text-xs text-stone-700">{c.key}</div>
+              <div className="mt-1 flex items-center justify-between gap-3 text-xs"><span className="min-w-0 break-all text-stone-900">{c.value}</span><span className="shrink-0 text-stone-400">更新于 {c.updatedAt}</span></div>
+              <div className="mt-2 flex gap-2">
+                <button onClick={() => startEdit(c)} aria-label={`修改 ${c.key}`} className="flex h-8 items-center gap-1 rounded border border-stone-200 px-3 text-xs text-stone-600"><Pencil className="w-3 h-3" /> 修改</button>
+                <button onClick={() => { setDeleting(c.key); cancel(); }} aria-label={`删除 ${c.key}`} className="flex h-8 items-center gap-1 rounded border border-stone-200 px-3 text-xs text-rose-600"><Trash2 className="w-3 h-3" /> 删除</button>
+              </div>
+            </li>
+          ))}
+          {!configs.length && !adding && <li className="px-5 py-6 text-center text-xs text-stone-400">暂无配置项</li>}
+        </ul>
+      ) : (
       <div className="overflow-x-auto"><div className="min-w-[560px]">
       {/* 表头 */}
       <div className="grid grid-cols-[1fr_160px_100px_96px] px-5 py-2 bg-stone-50 border-b border-stone-100 text-xs text-stone-500">
@@ -450,6 +489,7 @@ function AdvancedSection() {
       ))}
       {!configs.length && !adding && <div className="px-5 py-6 text-center text-xs text-stone-400">暂无配置项</div>}
       </div></div>
+      )}
     </div>
   );
 }
