@@ -195,7 +195,7 @@ function CoachTable({ report, onNavigate }: { report: CoachesReport; onNavigate:
         {report.rows.map((row) => (
           <li key={row.name} onClick={() => open(row)} className={`px-5 py-3 ${row.id ? "cursor-pointer active:bg-stone-50" : ""}`}>
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0"><div className="flex items-center gap-2"><span className="font-medium text-stone-900">{row.name}</span>{row.status === "禁用" && <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-600">已停用</span>}</div><div className="mt-0.5 truncate text-xs text-stone-500">{row.courses.join("、")}</div></div>
+              <div className="min-w-0"><div className="flex items-center gap-2">{/* As in the table, the name is a button: the card opens on a tap anywhere, the button is what a keyboard or a screen reader reaches. */}{row.id ? <button onClick={(event) => { event.stopPropagation(); open(row); }} className="font-medium text-stone-900 hover:text-emerald-700">{row.name}</button> : <span className="font-medium text-stone-900">{row.name}</span>}{row.status === "禁用" && <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-600">已停用</span>}</div><div className="mt-0.5 truncate text-xs text-stone-500">{row.courses.join("、")}</div></div>
               <div className="shrink-0 text-right tabular-nums"><div className="text-stone-900">{row.sessions} 节</div><div className="whitespace-nowrap text-xs text-stone-500">小班 {row.groupSessions} · 私教 {row.privateSessions}</div></div>
             </div>
             <div className="mt-2">{fillOf(row)}</div>

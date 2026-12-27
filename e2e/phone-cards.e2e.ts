@@ -119,7 +119,12 @@ test.describe("390px: reports", () => {
     await waiting.getByRole("button", { name: /邀约首课|提醒上课/ }).click();
     await expect(waiting).toContainText("已提醒");
     await page.getByRole("tab", { name: "教练绩效" }).click();
-    await page.getByRole("list", { name: "教练绩效" }).getByRole("listitem").filter({ hasText: "吴安雅" }).click();
+    // The coach's name is a button: Tab reaches it and Enter opens the coach; a tap anywhere on the card still does too.
+    const coaches = page.getByRole("list", { name: "教练绩效" });
+    await coaches.getByRole("button", { name: "吴安雅", exact: true }).focus(); await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/#\/instructors\/[^/]+/);
+    await page.goBack(); await page.getByRole("tab", { name: "教练绩效" }).click();
+    await coaches.getByRole("listitem").filter({ hasText: "吴安雅" }).getByText("出勤率").click();
     await expect(page).toHaveURL(/#\/instructors\/[^/]+/);
   });
 });
